@@ -45,11 +45,16 @@ beforeEach(() => {
 const authenticationSteps = [
   { state: 'ADMIN_SETUP', actor: 'sendAdminSetup', success: 'CHECK_ADMIN_SETUP' },
   { state: 'UPGRADE_TO_ADMIN_SETUP', actor: 'sendUpgradeClientToAdmin', success: 'CHECK_UPGRADE' },
-  { state: 'CHANGE_AMT_PASSWORD', actor: 'changeAMTPassword', success: 'UPDATE_CREDENTIALS' },
+  {
+    state: 'CHANGE_AMT_PASSWORD',
+    actor: 'changeAMTPassword',
+    success: 'UPDATE_CREDENTIALS',
+    output: { Envelope: { Body: { SetAdminAclEntryEx_OUTPUT: { ReturnValue: 0 } } } }
+  },
   { state: 'SET_MEBX_PASSWORD', actor: 'setMEBxPassword', success: 'SAVE_DEVICE_TO_SECRET_PROVIDER' }
 ]
 
-describe.each(authenticationSteps)('$state authentication recovery', ({ state, actor, success }) => {
+describe.each(authenticationSteps)('$state authentication recovery', ({ state, actor, success, output }) => {
   const challenge = {
     statusCode: 401,
     headers: [{ name: 'Www-Authenticate', value: 'Digest realm="AMT", nonce="fresh-nonce", qop="auth"' }]
@@ -57,7 +62,10 @@ describe.each(authenticationSteps)('$state authentication recovery', ({ state, a
 
   it.each([true, false])('retries after a digest challenge (TLS ACM phase: %s)', async (tlsPhase) => {
     devices[clientId].connectionParams = { port: 16993 } as any
-    const invoke = vi.fn().mockRejectedValueOnce(challenge).mockResolvedValueOnce({})
+    const invoke = vi
+      .fn()
+      .mockRejectedValueOnce(challenge)
+      .mockResolvedValueOnce(output ?? {})
     const machine = new Activation().machine.provide({ actors: { [actor]: fromPromise(invoke) } })
     const snapshot = await runMachineSegment(machine, state, { ...tlsAcmContext, tlsCCMComplete: tlsPhase }, [
       success,
@@ -214,5 +222,30 @@ describe('retry target after authentication recovery', () => {
       ['ADMIN_SETUP', 'FAILED']
     )
     expect(second.value).toBe('FAILED')
+  })
+})
+
+describe('CHANGE_AMT_PASSWORD rejected by AMT', () => {
+  it.each([
+    [true, 'DEACTIVATION'],
+    [false, 'FAILED']
+  ])('does not continue with the new password (TLS ACM phase: %s)', async (tlsPhase, expected) => {
+    const rejected = { Envelope: { Body: { SetAdminAclEntryEx_OUTPUT: { ReturnValue: 1 } } } }
+    const machine = new Activation().machine.provide({
+      actors: { changeAMTPassword: fromPromise(vi.fn().mockResolvedValue(rejected)) }
+    })
+    const snapshot = await runMachineSegment(
+      machine,
+      'CHANGE_AMT_PASSWORD',
+      { ...tlsAcmContext, tlsCCMComplete: tlsPhase },
+      [
+        'UPDATE_CREDENTIALS',
+        'DEACTIVATION',
+        'FAILED'
+      ]
+    )
+    expect(snapshot.value).toBe(expected)
+    expect(snapshot.context.failure?.Step).toBe('CHANGE_AMT_PASSWORD')
+    expect(snapshot.context.failure?.AmtReturnValue).toBe(1)
   })
 })

@@ -127,6 +127,73 @@ describe('validator', () => {
     })
   })
 
+  describe('accept a pending AMT password', () => {
+    let writeSpy
+    const newClient = (action?: ClientAction): string => {
+      const id = randomUUID()
+      devices[id] = {
+        disconnectController: new AbortController(),
+        ClientId: id,
+        ClientSocket: null as any,
+        unauthCount: 0,
+        action
+      } as any
+      return id
+    }
+    beforeEach(() => {
+      vi.spyOn(validator.configurator.secretsManager, 'getSecretAtPath').mockResolvedValue({
+        AMT_PASSWORD: 'oldAMTpw',
+        PENDING_AMT_PASSWORD: 'newAMTpw',
+        MEBX_PASSWORD: 'mebxpw',
+        version: '2'
+      } as any)
+      writeSpy = vi.spyOn(validator.configurator.secretsManager, 'writeSecretWithObject').mockResolvedValue({})
+      vi.spyOn(validator, 'updateTags').mockResolvedValue()
+    })
+    test('should accept and promote the pending password when the device has it', async () => {
+      const id = newClient()
+      msg.payload.password = 'newAMTpw'
+      await validator.verifyDevicePassword(msg.payload, id)
+      expect(devices[id].amtPassword).toBe('newAMTpw')
+      expect(writeSpy).toHaveBeenCalledWith(`devices/${msg.payload.uuid}`, {
+        AMT_PASSWORD: 'newAMTpw',
+        MEBX_PASSWORD: 'mebxpw'
+      })
+    })
+    test('should still accept the pending password when promoting it fails', async () => {
+      const id = newClient()
+      writeSpy.mockResolvedValue(null)
+      msg.payload.password = 'newAMTpw'
+      await validator.verifyDevicePassword(msg.payload, id)
+      expect(devices[id].amtPassword).toBe('newAMTpw')
+    })
+    test('should not write when the device has the stored password', async () => {
+      const id = newClient()
+      msg.payload.password = 'oldAMTpw'
+      await validator.verifyDevicePassword(msg.payload, id)
+      expect(devices[id].amtPassword).toBe('oldAMTpw')
+      expect(writeSpy).not.toHaveBeenCalled()
+    })
+    test('should accept and promote the pending password for a configuration', async () => {
+      const id = newClient(ClientAction.ADMINCTLMODE)
+      msg.payload.password = 'newAMTpw'
+      await validator.setNextStepsForConfiguration(msg, id)
+      expect(devices[id].amtPassword).toBe('newAMTpw')
+      expect(writeSpy).toHaveBeenCalledWith(`devices/${msg.payload.uuid}`, {
+        AMT_PASSWORD: 'newAMTpw',
+        MEBX_PASSWORD: 'mebxpw'
+      })
+    })
+    test('should reject a configuration whose password matches neither', async () => {
+      const id = newClient(ClientAction.ADMINCTLMODE)
+      msg.payload.password = 'other'
+      await expect(validator.setNextStepsForConfiguration(msg, id)).rejects.toThrow(
+        `AMT password DOES NOT match stored version for Device ${msg.payload.uuid}`
+      )
+      expect(writeSpy).not.toHaveBeenCalled()
+    })
+  })
+
   describe('verifyAMTVersion', () => {
     const testCases = [
       {
