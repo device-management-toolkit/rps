@@ -62,6 +62,23 @@ const referenceIds = (contexts: any): Set<string> => {
       /^TLSProtocolEndpoint ?Instances Collection$/.test(selectors[0]._)
     )
       return
+    // CIRA's server endpoint has a compound identity; it does not identify a certificate or key.
+    if (
+      providing &&
+      value?.ReferenceParameters?.ResourceURI ===
+        'http://intel.com/wbem/wscim/1/amt-schema/1/AMT_ManagementPresenceRemoteSAP'
+    ) {
+      const identity = Object.fromEntries(selectors.map((selector) => [selector?.$?.Name, selector?._]))
+      if (selectors.length !== 4 || [
+          'CreationClassName',
+          'Name',
+          'SystemCreationClassName',
+          'SystemName'
+        ].some(
+          (name) => typeof identity[name] !== 'string' || !identity[name].trim()
+        ) || identity.CreationClassName !== 'AMT_ManagementPresenceRemoteSAP' || identity.SystemCreationClassName !== 'CIM_ComputerSystem') throw new Error('Unreadable CIRA server reference')
+      return
+    }
     const instanceIds = selectors.filter((selector) => selector?.$?.Name == null || selector.$.Name === 'InstanceID')
     if (!instanceIds.length || instanceIds.some((selector) => typeof selector?._ !== 'string' || !selector._)) {
       throw new Error('Unreadable credential reference')

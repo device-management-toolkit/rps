@@ -243,6 +243,64 @@ describe('findAbandonedTlsObjects', () => {
     expect(findAbandonedTlsObjects({ ...base, tlsContexts: [context] })).toEqual(nothing)
   })
 
+  // Endpoint fields from the AMT 21 recovery capture; no credentials are included.
+  const ciraContext = (): any => ({
+    ElementInContext: {
+      ReferenceParameters: {
+        ResourceURI: 'http://intel.com/wbem/wscim/1/amt-schema/1/AMT_MPSUsernamePassword',
+        SelectorSet: { Selector: { _: 'Intel(r) AMT:MPS Username Password 0', $: { Name: 'InstanceID' } } }
+      }
+    },
+    ElementProvidingContext: {
+      ReferenceParameters: {
+        ResourceURI: 'http://intel.com/wbem/wscim/1/amt-schema/1/AMT_ManagementPresenceRemoteSAP',
+        SelectorSet: {
+          Selector: [
+            { _: 'AMT_ManagementPresenceRemoteSAP', $: { Name: 'CreationClassName' } },
+            { _: 'Intel(r) AMT:Management Presence Server 0', $: { Name: 'Name' } },
+            { _: 'CIM_ComputerSystem', $: { Name: 'SystemCreationClassName' } },
+            { _: 'Intel(r) AMT', $: { Name: 'SystemName' } }
+          ]
+        }
+      }
+    }
+  })
+
+  it('selects abandoned objects with the CIRA association returned by AMT 21', () => {
+    const context = ciraContext()
+    context.ElementProvidingContext.ReferenceParameters.SelectorSet.Selector.reverse()
+    expect(findAbandonedTlsObjects({ ...base, otherContexts: [context] })).toEqual({
+      certificates: [orphanEntry],
+      keys: [orphan.key]
+    })
+  })
+
+  it('still protects objects referenced by a CIRA association', () => {
+    const context = ciraContext()
+    context.ElementInContext.ReferenceParameters.SelectorSet.Selector._ = orphanEntry.InstanceID
+    expect(findAbandonedTlsObjects({ ...base, otherContexts: [context] })).toEqual(nothing)
+  })
+
+  it.each([
+    'missing',
+    'duplicate',
+    'empty',
+    'wrong class',
+    'unknown resource',
+    'certificate endpoint'
+  ])('keeps everything for an invalid CIRA reference: %s', (change) => {
+    const context = ciraContext()
+    const parameters = context.ElementProvidingContext.ReferenceParameters
+    const selectors = parameters.SelectorSet.Selector
+    if (change === 'missing') selectors.pop()
+    if (change === 'duplicate') selectors[1] = selectors[0]
+    if (change === 'empty') selectors[1]._ = ''
+    if (change === 'wrong class') selectors[0]._ = 'unknown'
+    if (change === 'unknown resource') parameters.ResourceURI = 'unknown'
+    if (change === 'certificate endpoint') context.ElementInContext = context.ElementProvidingContext
+    expect(findAbandonedTlsObjects({ ...base, otherContexts: [context] })).toEqual(nothing)
+  })
+
   it('keeps a key referenced by the providing endpoint of another association', () => {
     const otherContexts = [
       {
