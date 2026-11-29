@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest'
 import { CertManager } from '../certManager.js'
 import Logger from '../Logger.js'
 import { NodeForge } from '../NodeForge.js'
-import { findAbandonedTlsObjects } from './findAbandonedTlsObjects.js'
+import { findAbandonedTlsObjects } from './certHelpers.js'
 
 const certManager = new CertManager(new Logger('test'), new NodeForge())
 const issuer = { CN: 'MPSRoot' }

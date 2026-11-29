@@ -21,7 +21,7 @@ import { Error } from './error.js'
 import { type CommonContext, invokeWsmanCall } from './common.js'
 import { Environment } from '../utils/Environment.js'
 import { type DeviceCredentials } from '../interfaces/ISecretManagerService.js'
-import { findAbandonedTlsObjects } from '../utils/findAbandonedTlsObjects.js'
+import { findAbandonedTlsObjects } from '../utils/certHelpers.js'
 
 // Cleanup assumes one activation per device at a time. This only sees requests handled by this process
 // (UUIDs compare case-insensitively); a request on another RPS instance is not visible and is unsupported.
