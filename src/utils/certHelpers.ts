@@ -1,3 +1,8 @@
+/*********************************************************************
+ * Copyright (c) Intel Corporation 2026
+ * SPDX-License-Identifier: Apache-2.0
+ **********************************************************************/
+
 import { createPublicKey, X509Certificate } from 'node:crypto'
 import forge from 'node-forge'
 
