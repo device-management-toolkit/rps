@@ -1,3 +1,10 @@
+# [2.51.0](https://github.com/device-management-toolkit/rps/compare/v2.50.0...v2.51.0) (2026-11-30)
+
+
+### Features
+
+* **maintenance:** report structured failure for maintenance tasks ([#3032](https://github.com/device-management-toolkit/rps/issues/3032)) ([29ebcf8](https://github.com/device-management-toolkit/rps/commit/29ebcf8c0ae3717b618128e1985b57f74d3c4de2)), closes [#2999](https://github.com/device-management-toolkit/rps/issues/2999) [#2999](https://github.com/device-management-toolkit/rps/issues/2999)
+
 # [2.50.0](https://github.com/device-management-toolkit/rps/compare/v2.49.0...v2.50.0) (2026-11-30)
 
 
