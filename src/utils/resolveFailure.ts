@@ -31,7 +31,7 @@ const GENERIC_CODES = new Set<string>(['RPS_UNEXPECTED_ERROR', 'RPS_INTERNAL_ERR
  * table lists, then a transport-class code derived from the thrown error, then the step's catalog
  * code, then AMT_METHOD_FAILED for any other non-zero ReturnValue, then whatever the error resolved
  * to (HTTP status or generic), then the generic unexpected-error code. A non-zero ReturnValue
- * always rides in AmtReturnValue.
+ * always rides in AmtReturnValue, and an error that was built from it is never repeated in Detail.
  */
 export function resolveFailure(
   step: string,
@@ -40,14 +40,14 @@ export function resolveFailure(
 ): ProvisioningFailure {
   const { code, error, returnValue, table } = options
   const failedReturnValue = typeof returnValue === 'number' && returnValue !== 0 ? returnValue : undefined
+  // An error that was built from the ReturnValue only repeats it; the code, reason and AmtReturnValue already carry it.
+  const repeatsReturnValue = failedReturnValue != null && (error as any)?.returnValue != null
   let failure: ProvisioningFailure
 
   const decoded = failedReturnValue != null && table != null ? fromReturnValue(table, failedReturnValue) : undefined
   if (decoded != null) {
     failure = { Code: decoded.code, Component: component, Step: step, Reason: decoded.reason }
     failure.AmtReturnValue = failedReturnValue
-    // An error that was built from the ReturnValue only repeats it; the code and reason already name it.
-    const repeatsReturnValue = (error as any)?.returnValue != null
     const detail = error != null && !repeatsReturnValue ? fromError(error).detail : undefined
     if (detail != null) failure.Detail = detail
     return failure
@@ -83,6 +83,6 @@ export function resolveFailure(
   }
   if (failedReturnValue != null) failure.AmtReturnValue = failedReturnValue
   if (resolvedError?.httpStatus != null) failure.HttpStatus = resolvedError.httpStatus
-  if (resolvedError?.detail != null) failure.Detail = resolvedError.detail
+  if (resolvedError?.detail != null && !repeatsReturnValue) failure.Detail = resolvedError.detail
   return failure
 }

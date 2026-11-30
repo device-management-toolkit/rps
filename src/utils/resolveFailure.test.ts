@@ -196,6 +196,31 @@ describe('resolveFailure', () => {
         AmtReturnValue: 1
       })
     })
+
+    it('does not repeat an unlisted return value in Detail when the error was built from it', () => {
+      const error: Error & { returnValue?: number } = new Error('ReturnValue UNKNOWN')
+      error.returnValue = 2
+      const failure = resolveFailure('SET_HIGH_ACCURACY_TIME_SYNCH', 'Maintenance', {
+        error,
+        returnValue: 2,
+        table: 'PT_STATUS'
+      })
+      expect(failure).toEqual({
+        Code: 'AMT_METHOD_FAILED',
+        Component: 'Maintenance',
+        Step: 'SET_HIGH_ACCURACY_TIME_SYNCH',
+        Reason: 'AMT returned ReturnValue 2',
+        AmtReturnValue: 2
+      })
+      const withStepCode = resolveFailure('CHANGE_PASSWORD', 'Maintenance', {
+        code: 'RPS_UNEXPECTED_ERROR',
+        error,
+        returnValue: 2,
+        table: 'PT_STATUS'
+      })
+      expect(withStepCode.AmtReturnValue).toBe(2)
+      expect(withStepCode.Detail).toBeUndefined()
+    })
   })
 
   it('does not read a stale successful HTTP response as an HTTP failure', () => {

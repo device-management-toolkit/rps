@@ -14,7 +14,7 @@
  *   AMT_PT_*   AMT PT_STATUS method return values
  *   AMT_WIFI_* AMT_WiFiPortConfigurationService method return values
  *   CIM_RV_*   CIM method return values (RequestStateChange etc.)
- *   IPS_RV_*   IPS_HostBasedSetupService and IPS_OptInService method return values
+ *   IPS_RV_*   IPS_HostBasedSetupService method return values (Setup, AdminSetup, AddNextCertInChain)
  *   AMT_METHOD_FAILED  a non-zero ReturnValue with no table, or a value its table does not list
  *   WSMAN_*    WSMAN transport layer (timeouts, TLS tunnel, HTTP status, parse)
  *   RPS_*      RPS-side failures (database, secrets, MPS, Enterprise Assistant, configuration)
