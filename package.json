@@ -93,6 +93,9 @@
     "fsevents": "^2.3.3"
   },
   "overrides": {
-    "qs": "^6.17.0"
+    "qs": "^6.17.0",
+    "nodemon": {
+      "minimatch": "^11.0.1"
+    }
   }
 }
