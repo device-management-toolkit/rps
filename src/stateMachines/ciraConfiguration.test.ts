@@ -37,6 +37,8 @@ vi.mock('./common.js', async () => {
     processTLSTunnelResponse: vi.fn(),
     sendProgressToDevice: vi.fn(),
     recordComponentResult: actual.recordComponentResult,
+    requireConnectedClient: actual.requireConnectedClient,
+    mpsRequestOptions: actual.mpsRequestOptions,
     HttpResponseError,
     isDigestRealmValid,
     coalesceMessage

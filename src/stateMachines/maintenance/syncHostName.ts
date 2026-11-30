@@ -11,7 +11,7 @@ import { doneFail, doneSuccess } from './doneResponse.js'
 import got from 'got'
 import { Environment } from '../../utils/Environment.js'
 import { devices } from '../../devices.js'
-import { invokeWsmanCall } from '../common.js'
+import { invokeWsmanCall, mpsRequestOptions, requireConnectedClient } from '../common.js'
 import { Error as ErrorStateMachine } from './../error.js'
 import { SecretManagerCreatorFactory } from '../../factories/SecretManagerCreatorFactory.js'
 
@@ -70,6 +70,7 @@ export class SyncHostName {
 
   saveSecretMetadata = async ({ input }: { input: SyncHostNameContext }): Promise<void> => {
     const secretMgr = await new SecretManagerCreatorFactory().getSecretManager(new Logger('SecretManagerService'))
+    requireConnectedClient(input.clientId) // the await above may outlast the connection; never write for a gone client
     await secretMgr.writeSecretMetadata?.(`devices/${devices[input.clientId].uuid}`, {
       hostname: input.hostNameInfo.hostname
     })
@@ -83,7 +84,7 @@ export class SyncHostName {
       hostname: input.hostNameInfo.hostname,
       dnsSuffix: input.hostNameInfo.dnsSuffixOS
     }
-    const rsp = await got.patch(url, { json: jsonData })
+    const rsp = await got.patch(url, { ...mpsRequestOptions(input.clientId), json: jsonData })
     if (rsp.statusCode !== 200) {
       throw new HttpResponseError(rsp.statusMessage != null ? rsp.statusMessage : '', rsp.statusCode)
     }

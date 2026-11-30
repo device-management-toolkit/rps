@@ -108,6 +108,8 @@ export class TLSTunnelManager {
   private pendingData: Buffer[] = []
   private sessionId: string
   private intentionalClose = false
+  /** Rejects the connect() in progress, so closing the tunnel never leaves it waiting forever. */
+  private rejectPendingConnect?: (error: Error) => void
   private inputEnded = false
   private writeBuffer: Buffer[] = []
   private flushPending = false
@@ -332,13 +334,16 @@ export class TLSTunnelManager {
       const settleReject = (err: Error): void => {
         if (settled) return
         settled = true
+        this.rejectPendingConnect = undefined
         reject(err)
       }
       const settleResolve = (): void => {
         if (settled) return
         settled = true
+        this.rejectPendingConnect = undefined
         resolve()
       }
+      this.rejectPendingConnect = settleReject
 
       logger.debug(
         `TLS connect attempt: profile=${useLegacyProfile ? 'legacy-compat' : 'modern-default'}, rejectUnauthorized=${this.rejectUnauthorized}, session=${this.sessionId}`
@@ -761,6 +766,7 @@ export class TLSTunnelManager {
 
   close(): void {
     this.intentionalClose = true
+    this.rejectPendingConnect?.(new Error('TLS tunnel closed'))
     if (this.tlsSocket != null) {
       this.tlsSocket.destroy()
       this.tlsSocket = null

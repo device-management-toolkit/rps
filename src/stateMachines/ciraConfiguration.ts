@@ -22,7 +22,14 @@ import { type DeviceCredentials } from '../interfaces/ISecretManagerService.js'
 import { type AMTConfiguration } from '../models/index.js'
 import { randomUUID } from 'node:crypto'
 import { Error } from './error.js'
-import { type CommonContext, invokeWsmanCall, sendProgressToDevice, recordComponentResult } from './common.js'
+import {
+  type CommonContext,
+  invokeWsmanCall,
+  sendProgressToDevice,
+  recordComponentResult,
+  mpsRequestOptions,
+  requireConnectedClient
+} from './common.js'
 
 /** Status string marking a successful CIRA configuration; shared by producer and consumer. */
 const CIRA_CONFIGURED_STATUS = 'Configured'
@@ -81,6 +88,7 @@ export class CIRAConfiguration {
       }
     }
 
+    requireConnectedClient(input.clientId) // the read above awaited; never write for a client that has gone
     const data = await this.configurator.secretsManager.writeSecretWithObject(`devices/${clientObj.uuid}`, secretData)
     return data
   }
@@ -97,6 +105,7 @@ export class CIRAConfiguration {
 
   saveDeviceToMPS = async ({ input }: { input: CIRAConfigContext }): Promise<any> => {
     const data = await got(`${Environment.Config.mps_server}/api/v1/devices`, {
+      ...mpsRequestOptions(input.clientId),
       method: 'POST',
       json: {
         guid: devices[input.clientId].uuid,

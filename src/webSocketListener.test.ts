@@ -46,7 +46,8 @@ describe('Websocket Listener', () => {
     }
     devices[clientid].ClientSocket = mockWebSocket
     const stub = {
-      processData: vi.fn()
+      processData: vi.fn(),
+      stopClientOperations: vi.fn()
     } as any
     // const serverStub = {
     //   on: vi.fn<any>()
@@ -68,8 +69,12 @@ describe('Websocket Listener', () => {
     expect(ret).toEqual(false)
   })
 
-  it('Should remove client from devices on disconnect', () => {
+  it('Should stop the client operations, then remove the client from devices on disconnect', () => {
+    server.dataProcessor.stopClientOperations.mockImplementation(() => {
+      expect(devices[clientid]).toBeDefined() // still present while its operations are stopped
+    })
     server.onClientDisconnected(clientid)
+    expect(server.dataProcessor.stopClientOperations).toHaveBeenCalledWith(clientid)
     expect(devices[clientid]).toBeUndefined()
   })
 

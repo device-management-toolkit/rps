@@ -23,6 +23,7 @@ import {
 import Logger from '../Logger.js'
 import { type HttpHandler } from '../HttpHandler.js'
 import {
+  type ClientObject,
   type ComponentResult,
   type ComponentResults,
   type FailureComponent,
@@ -74,6 +75,45 @@ export class HttpResponseError extends Error {
     this.statusCode = statusCode
     Error.captureStackTrace(this, this.constructor)
   }
+}
+
+/** The rpc-go client disconnected, so nothing more is sent to its device. */
+export class ClientDisconnectedError extends Error {
+  constructor(clientId: string) {
+    super(`Client ${clientId} disconnected`)
+    this.name = 'ClientDisconnectedError'
+  }
+}
+
+/** Throws once the client has disconnected. Call it right before any request or write that follows an await. */
+export const requireConnectedClient = (clientId: string): ClientObject => {
+  const client = devices[clientId]
+  if (client == null || client.disconnectController?.signal.aborted === true) {
+    throw new ClientDisconnectedError(clientId)
+  }
+  return client
+}
+
+/** Options for an MPS request: it ends, together with got's own retries, when the client disconnects. */
+export const mpsRequestOptions = (clientId: string): { signal?: AbortSignal } => {
+  const signal = requireConnectedClient(clientId).disconnectController?.signal
+  return signal == null ? {} : { signal }
+}
+
+/** Sleeps for `ms`, ending early with ClientDisconnectedError if the client disconnects meanwhile. */
+export const sleepWhileConnected = async (clientId: string, ms: number): Promise<void> => {
+  const signal = requireConnectedClient(clientId).disconnectController?.signal
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      reject(new ClientDisconnectedError(clientId))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 }
 const invokeWsmanCallInternal = async <T>(context: any): Promise<T> => {
   const { clientId, xmlMessage, httpHandler } = context
@@ -197,6 +237,7 @@ const invokeWsmanCallViaTLSTunnel = async <T>(context: any, message: string): Pr
       })
       invokeWsmanLogger.info(`TLS tunnel established`)
     } catch (err) {
+      requireConnectedClient(clientId) // a closed tunnel after a disconnect is not a TLS failure
       invokeWsmanLogger.error(`TLS tunnel connect failed: ${(err as Error).message}`)
       clientObj.tlsTunnelManager = undefined
       clientObj.tlsTunnelSessionId = undefined
@@ -326,14 +367,6 @@ export const processTLSTunnelResponse = (
   }
 }
 
-const timeout = async (ms: number): Promise<void> => {
-  await new Promise((_resolve, reject) => {
-    setTimeout(() => {
-      reject(new GATEWAY_TIMEOUT_ERROR())
-    }, ms)
-  })
-}
-
 const invokeWsmanCall = async <T>(context: any, maxRetries = 0, timeoutMs?: number, oneShot = false): Promise<T> => {
   const { clientId } = context
   const clientObj = devices[clientId]
@@ -343,7 +376,7 @@ const invokeWsmanCall = async <T>(context: any, maxRetries = 0, timeoutMs?: numb
   if (clientObj?.amtReconfiguring === true) {
     const delaySeconds = Environment.Config.delay_tls_timer
     invokeWsmanLogger.info(`Waiting ${delaySeconds}s for AMT TLS reconfiguration...`)
-    await new Promise((resolve) => setTimeout(resolve, delaySeconds * 1000))
+    await sleepWhileConnected(clientId, delaySeconds * 1000)
     clientObj.amtReconfiguring = false
   }
 
@@ -354,10 +387,15 @@ const invokeWsmanCall = async <T>(context: any, maxRetries = 0, timeoutMs?: numb
   const retryDelayMs = Environment.Config.delay_tls_timer * 1000
 
   while (retriesUsed < maxAttempts) {
+    // Every request, including each retry, passes here: once the client is gone, nothing more is sent.
+    requireConnectedClient(clientId)
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const result = await Promise.race([
         invokeWsmanCallInternal<T>(context),
-        timeout(timeoutValue)
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new GATEWAY_TIMEOUT_ERROR()), timeoutValue)
+        })
       ])
       // Diagnostics describe the call that just failed; a call that succeeded has none to report.
       if (clientObj != null) {
@@ -406,7 +444,7 @@ const invokeWsmanCall = async <T>(context: any, maxRetries = 0, timeoutMs?: numb
           invokeWsmanLogger.info(
             `Retryable WSMAN error (${errorType}); retry ${retriesUsed}/${maxAttempts - 1}, waiting ${configuredDelaySeconds}s (${retryDelayMs}ms) before retry... (Error: ${(error as any)?.message})`
           )
-          await new Promise((resolve) => setTimeout(resolve, retryDelayMs))
+          await sleepWhileConnected(clientId, retryDelayMs)
           clientObj.amtReconfiguring = false
         } else {
           invokeWsmanLogger.warn(
@@ -448,6 +486,8 @@ const invokeWsmanCall = async <T>(context: any, maxRetries = 0, timeoutMs?: numb
         clientObj.wsmanCallFailed = true
       }
       throw error
+    } finally {
+      clearTimeout(timer) // a settled or released request must not leave its timeout running
     }
   }
   return await Promise.reject(new Error('Max retries reached'))
@@ -465,19 +505,28 @@ const invokeEnterpriseAssistantCallInternal = async (context: any): Promise<Ente
   return await promises[clientId].pendingPromise
 }
 
-const eaTimeout = (ms): any =>
-  new Promise((resolve, reject) => {
-    setTimeout(() => {
-      reject(new EA_TIMEOUT_ERROR())
-    }, ms)
-  })
-
 const invokeEnterpriseAssistantCall = async (context: any): Promise<EnterpriseAssistantMessage> => {
-  const result = await Promise.race([
-    invokeEnterpriseAssistantCallInternal(context),
-    eaTimeout(Environment.Config.delay_timer * 1000)
-  ])
-  return result
+  const { clientId } = context
+  const signal = requireConnectedClient(clientId).disconnectController?.signal
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let onAbort: (() => void) | undefined
+  try {
+    return await Promise.race([
+      invokeEnterpriseAssistantCallInternal(context),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new EA_TIMEOUT_ERROR()), Environment.Config.delay_timer * 1000)
+      }),
+      // A disconnect ends the wait instead of letting it run into its timeout.
+      new Promise<never>((_resolve, reject) => {
+        onAbort = () => reject(new ClientDisconnectedError(clientId))
+        signal?.addEventListener('abort', onAbort, { once: true })
+      })
+    ])
+  } finally {
+    clearTimeout(timer)
+    if (onAbort != null) signal?.removeEventListener('abort', onAbort)
+    if (signal?.aborted === true) delete promises[clientId] // the client is gone; nobody will read its reply
+  }
 }
 
 export type EnumerationContext = string

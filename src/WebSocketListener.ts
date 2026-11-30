@@ -46,6 +46,7 @@ export class WebSocketListener {
     const clientId = randomUUID()
     devices[clientId] = {
       ClientId: clientId,
+      disconnectController: new AbortController(),
       ClientSocket: ws,
       ciraconfig: {},
       network: { count: 0 },
@@ -76,6 +77,7 @@ export class WebSocketListener {
    * @param {string} clientId Index of the connected client
    */
   onClientDisconnected(clientId: string): void {
+    this.dataProcessor.stopClientOperations(clientId)
     delete devices[clientId]
     this.logger.debug(`Connection ended for client : ${clientId}`)
   }
