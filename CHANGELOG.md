@@ -1,3 +1,5 @@
+## [2.52.1](https://github.com/device-management-toolkit/rps/compare/v2.52.0...v2.52.1) (2026-11-30)
+
 # [2.52.0](https://github.com/device-management-toolkit/rps/compare/v2.51.0...v2.52.0) (2026-11-30)
 
 
