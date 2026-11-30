@@ -1,3 +1,10 @@
+# [2.52.0](https://github.com/device-management-toolkit/rps/compare/v2.51.0...v2.52.0) (2026-11-30)
+
+
+### Features
+
+* **utils:** name AMT return values using wsman-messages tables ([#3038](https://github.com/device-management-toolkit/rps/issues/3038)) ([2a3f4e7](https://github.com/device-management-toolkit/rps/commit/2a3f4e770f0387b17cee80fb6af18b42ea19115d)), closes [#2999](https://github.com/device-management-toolkit/rps/issues/2999)
+
 # [2.51.0](https://github.com/device-management-toolkit/rps/compare/v2.50.0...v2.51.0) (2026-11-30)
 
 
