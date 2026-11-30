@@ -197,8 +197,8 @@ export class DataProcessor {
     await this.validator.validateMaintenanceMsg(clientMsg, clientId)
     requireConnectedClient(clientId)
     this.setConnectionParams(clientId, 'admin', clientMsg.payload.password, clientMsg.payload.uuid)
+    const mEvent = this.buildMaintenanceEvent(clientId, clientMsg.payload) // may throw: build it before an actor is tracked
     this.startOperation(clientId, maintenance.service)
-    const mEvent = this.buildMaintenanceEvent(clientId, clientMsg.payload)
     maintenance.service.send(mEvent)
   }
 

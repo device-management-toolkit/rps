@@ -422,6 +422,13 @@ describe('client disconnects while its operation is running', () => {
     await rejected
   })
 
+  it('does not track an actor for a maintenance request that cannot be built', async () => {
+    const actor = createActor(new Maintenance().machine, { input: {} as any })
+    const message = { payload: { uuid: clientId, task: 'unknowntask' }, tenantId: '' } as ClientMsg
+    await expect(processor.maintainDevice(message, clientId, { service: actor } as any)).rejects.toThrow()
+    expect(devices[clientId].operationActors ?? []).toEqual([])
+  })
+
   it('reports a disconnect, not a TLS failure, when a pending handshake is closed', async () => {
     devices[clientId].tlsEnforced = true
     devices[clientId].ClientSocket = { send: vi.fn() } as any
