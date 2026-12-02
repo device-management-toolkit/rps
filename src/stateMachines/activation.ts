@@ -44,7 +44,8 @@ import {
   messageAfterErrorMachine,
   returnValueOf,
   stepFailure,
-  sleepWhileConnected
+  sleepWhileConnected,
+  requireConnectedClient
 } from './common.js'
 import ClientResponseMsg from '../utils/ClientResponseMsg.js'
 import { Unconfiguration } from './unconfiguration.js'
@@ -455,6 +456,7 @@ export class Activation {
       this.logger.info(`TLS tunnel established for device ${clientObj.uuid}`)
       return true
     } catch (err: unknown) {
+      requireConnectedClient(input.clientId) // a closed tunnel after a disconnect is not a TLS failure
       const errMsg = err instanceof globalThis.Error ? err.message : String(err)
       this.logger.error(`Failed to establish TLS tunnel for device ${clientObj.uuid}: ${errMsg}`)
       clientObj.tlsTunnelManager = undefined
@@ -1618,6 +1620,7 @@ export class Activation {
       this.logger.info(`TLS tunnel established for device ${clientObj.uuid} - switching to TLS mode`)
       return true
     } catch (err: unknown) {
+      requireConnectedClient(input.clientId) // a closed tunnel after a disconnect is not a TLS failure
       const errMsg = err instanceof globalThis.Error ? err.message : String(err)
       this.logger.error(`Failed to establish TLS tunnel for device ${clientObj.uuid}: ${errMsg}`)
       clientObj.tlsTunnelManager = undefined
