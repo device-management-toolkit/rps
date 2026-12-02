@@ -514,25 +514,21 @@ const invokeEnterpriseAssistantCallInternal = async (context: any): Promise<Ente
 
 const invokeEnterpriseAssistantCall = async (context: any): Promise<EnterpriseAssistantMessage> => {
   const { clientId } = context
-  const signal = requireConnectedClient(clientId).disconnectController?.signal
+  const signal = requireConnectedClient(clientId).disconnectController.signal
+  const disconnect = rejectOnDisconnect(clientId)
   let timer: ReturnType<typeof setTimeout> | undefined
-  let onAbort: (() => void) | undefined
   try {
     return await Promise.race([
       invokeEnterpriseAssistantCallInternal(context),
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => reject(new EA_TIMEOUT_ERROR()), Environment.Config.delay_timer * 1000)
       }),
-      // A disconnect ends the wait instead of letting it run into its timeout.
-      new Promise<never>((_resolve, reject) => {
-        onAbort = () => reject(new ClientDisconnectedError(clientId))
-        signal?.addEventListener('abort', onAbort, { once: true })
-      })
+      disconnect.promise
     ])
   } finally {
     clearTimeout(timer)
-    if (onAbort != null) signal?.removeEventListener('abort', onAbort)
-    if (signal?.aborted === true) delete promises[clientId] // the client is gone; nobody will read its reply
+    disconnect.dispose()
+    if (signal.aborted) delete promises[clientId]
   }
 }
 
