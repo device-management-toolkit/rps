@@ -327,14 +327,6 @@ export const processTLSTunnelResponse = (
   }
 }
 
-const timeout = async (ms: number): Promise<void> => {
-  await new Promise((_resolve, reject) => {
-    setTimeout(() => {
-      reject(new GATEWAY_TIMEOUT_ERROR())
-    }, ms)
-  })
-}
-
 const invokeWsmanCall = async <T>(context: any, maxRetries = 0, timeoutMs?: number, oneShot = false): Promise<T> => {
   const { clientId } = context
   const clientObj = devices[clientId]
@@ -355,10 +347,13 @@ const invokeWsmanCall = async <T>(context: any, maxRetries = 0, timeoutMs?: numb
   const retryDelayMs = Environment.Config.delay_tls_timer * 1000
 
   while (retriesUsed < maxAttempts) {
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const result = await Promise.race([
         invokeWsmanCallInternal<T>(context),
-        timeout(timeoutValue)
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new GATEWAY_TIMEOUT_ERROR()), timeoutValue)
+        })
       ])
       // Diagnostics describe the call that just failed; a call that succeeded has none to report.
       if (clientObj != null) {
@@ -449,6 +444,8 @@ const invokeWsmanCall = async <T>(context: any, maxRetries = 0, timeoutMs?: numb
         clientObj.wsmanCallFailed = true
       }
       throw error
+    } finally {
+      clearTimeout(timer) // a settled request must not leave its timeout running
     }
   }
   return await Promise.reject(new Error('Max retries reached'))
@@ -466,19 +463,18 @@ const invokeEnterpriseAssistantCallInternal = async (context: any): Promise<Ente
   return await promises[clientId].pendingPromise
 }
 
-const eaTimeout = (ms): any =>
-  new Promise((resolve, reject) => {
-    setTimeout(() => {
-      reject(new EA_TIMEOUT_ERROR())
-    }, ms)
-  })
-
 const invokeEnterpriseAssistantCall = async (context: any): Promise<EnterpriseAssistantMessage> => {
-  const result = await Promise.race([
-    invokeEnterpriseAssistantCallInternal(context),
-    eaTimeout(Environment.Config.delay_timer * 1000)
-  ])
-  return result
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      invokeEnterpriseAssistantCallInternal(context),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new EA_TIMEOUT_ERROR()), Environment.Config.delay_timer * 1000)
+      })
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export type EnumerationContext = string
