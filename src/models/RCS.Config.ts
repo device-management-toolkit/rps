@@ -205,7 +205,7 @@ export interface ClientObject {
   /** State machines running for this connection; stopped when the client disconnects. */
   operationActors?: AnyActorRef[]
   /** Aborted on disconnect, so waits for this client end early. */
-  disconnectController?: AbortController
+  disconnectController: AbortController
   action?: ClientAction
   uuid?: string
   hostname?: string

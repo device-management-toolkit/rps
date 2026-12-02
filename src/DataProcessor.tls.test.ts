@@ -36,6 +36,7 @@ describe('DataProcessor TLS methods', () => {
     it('should return early when tunnel needs reset', async () => {
       const injectDataSpy = vi.fn()
       devices[clientId] = {
+        disconnectController: new AbortController(),
         tlsTunnelNeedsReset: true,
         tlsTunnelManager: { injectData: injectDataSpy } as any
       } as any
@@ -57,6 +58,7 @@ describe('DataProcessor TLS methods', () => {
     it('should inject base64-decoded data into tunnel manager', async () => {
       const injectDataSpy = vi.fn()
       devices[clientId] = {
+        disconnectController: new AbortController(),
         tlsTunnelNeedsReset: false,
         tlsTunnelManager: { injectData: injectDataSpy } as any
       } as any
@@ -79,6 +81,7 @@ describe('DataProcessor TLS methods', () => {
 
     it('should do nothing when no tunnel manager exists', async () => {
       devices[clientId] = {
+        disconnectController: new AbortController(),
         tlsTunnelNeedsReset: false,
         tlsTunnelManager: undefined
       } as any
@@ -100,6 +103,7 @@ describe('DataProcessor TLS methods', () => {
     it('should do nothing when payload is null', async () => {
       const injectDataSpy = vi.fn()
       devices[clientId] = {
+        disconnectController: new AbortController(),
         tlsTunnelNeedsReset: false,
         tlsTunnelManager: { injectData: injectDataSpy } as any
       } as any
@@ -137,6 +141,7 @@ describe('DataProcessor TLS methods', () => {
       const manager = { injectData: vi.fn(), close: vi.fn(), endInput: vi.fn() }
       const reject = vi.fn()
       devices[clientId] = {
+        disconnectController: new AbortController(),
         tlsTunnelManager: manager,
         tlsTunnelSessionId: 'current-session',
         reject,
@@ -162,6 +167,7 @@ describe('DataProcessor TLS methods', () => {
       }
       const reject = vi.fn()
       devices[clientId] = {
+        disconnectController: new AbortController(),
         tlsTunnelManager: manager,
         tlsTunnelSessionId: 'current-session',
         pendingPromise: Promise.resolve(),
@@ -184,6 +190,7 @@ describe('DataProcessor TLS methods', () => {
     it('preserves an existing reconfiguration signal when a complete response drains', async () => {
       let finish: () => void = () => {}
       devices[clientId] = {
+        disconnectController: new AbortController(),
         tlsTunnelManager: {
           close: vi.fn(),
           endInput: vi.fn((callback: () => void) => {
@@ -211,6 +218,7 @@ describe('DataProcessor TLS methods', () => {
         })
       }
       devices[clientId] = {
+        disconnectController: new AbortController(),
         tlsTunnelManager: old,
         tlsTunnelSessionId: 'current-session',
         tlsTunnelNeedsReset: false,
@@ -233,6 +241,7 @@ describe('DataProcessor TLS methods', () => {
     it('should close tunnel manager and set reset flags', async () => {
       const closeSpy = vi.fn()
       devices[clientId] = {
+        disconnectController: new AbortController(),
         tlsTunnelManager: { close: closeSpy } as any,
         tlsTunnelSessionId: 'session-123',
         tlsResponseBuffer: Buffer.from('stale'),
@@ -263,6 +272,7 @@ describe('DataProcessor TLS methods', () => {
     it('should reject pending promise with CONNECTION_RESET_ERROR', async () => {
       const rejectSpy = vi.fn()
       devices[clientId] = {
+        disconnectController: new AbortController(),
         tlsTunnelManager: undefined,
         pendingPromise: Promise.resolve(),
         reject: rejectSpy
@@ -302,6 +312,7 @@ describe('DataProcessor TLS methods', () => {
 
     it('should handle missing tunnel manager gracefully', async () => {
       devices[clientId] = {
+        disconnectController: new AbortController(),
         tlsTunnelManager: undefined,
         pendingPromise: null,
         reject: null

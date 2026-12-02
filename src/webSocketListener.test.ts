@@ -39,7 +39,7 @@ describe('Websocket Listener', () => {
     itshouldthrowerror = false
     Environment.Config = config
     clientid = 'abcd'
-    devices[clientid] = {} as any
+    devices[clientid] = { disconnectController: new AbortController() } as any
     const mockWebSocket: any = {
       on: vi.fn(),
       close: vi.fn()
@@ -142,6 +142,7 @@ describe('Websocket Listener', () => {
   it('Should send message if client is defined in devices list', () => {
     clientid = 'test'
     devices[clientid] = {
+      disconnectController: new AbortController(),
       ClientSocket: {
         send: vi.fn()
       }

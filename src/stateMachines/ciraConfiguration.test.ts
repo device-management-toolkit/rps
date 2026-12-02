@@ -96,6 +96,7 @@ describe('CIRA Configuration State Machine', () => {
     vi.clearAllMocks()
     ciraStateMachineImpl = new CIRAConfiguration()
     devices[clientId] = {
+      disconnectController: new AbortController(),
       ClientId: clientId,
       unauthCount: 0,
       status: {

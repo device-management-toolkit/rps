@@ -26,6 +26,7 @@ const clientId = 'revalidation-test'
 beforeEach(() => {
   Environment.Config = config
   devices[clientId] = {
+    disconnectController: new AbortController(),
     uuid: clientId,
     status: {},
     tlsEnforced: true,
