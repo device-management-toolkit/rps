@@ -31,7 +31,8 @@ vi.mock('../common.js', async () => {
   return {
     invokeWsmanCall: invokeWsmanCallSpy,
     requireConnectedClient: actual.requireConnectedClient,
-    mpsRequestOptions: actual.mpsRequestOptions,
+    mpsRequest: actual.mpsRequest,
+    ClientDisconnectedError: actual.ClientDisconnectedError,
     isDigestRealmValid,
     HttpResponseError,
     coalesceMessage,

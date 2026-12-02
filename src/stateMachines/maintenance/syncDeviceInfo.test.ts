@@ -28,7 +28,8 @@ vi.mock('../common.js', async () => {
   const { coalesceMessage, HttpResponseError } = actual
   return {
     invokeWsmanCall: invokeWsmanCallSpy,
-    mpsRequestOptions: actual.mpsRequestOptions,
+    mpsRequest: actual.mpsRequest,
+    ClientDisconnectedError: actual.ClientDisconnectedError,
     coalesceMessage,
     HttpResponseError,
     failAt: actual.failAt,
@@ -113,7 +114,9 @@ describe('SyncDeviceInfo State Machine', () => {
   it('should succeed synchronizing device info', async () => {
     devices[clientId].uuid = '4c4c4544-004b-4210-8033-b6c04f504633'
     const finalContext = await runTheTest()
-    expect(getSpy).toHaveBeenCalledWith(`${config.mps_server}/api/v1/devices/${devices[clientId].uuid}?tenantId=`, {})
+    expect(getSpy).toHaveBeenCalledWith(`${config.mps_server}/api/v1/devices/${devices[clientId].uuid}?tenantId=`, {
+      signal: devices[clientId].disconnectController.signal
+    })
     expect(finalContext.existingDeviceInfo).toEqual(existingDeviceInfo)
     const sent = (gotSpy.mock.calls[0][1] as any).json.deviceInfo
     expect(sent).toMatchObject({ fwVersion: '16.1.1', osName: 'linux', serialNumber: 'OLD123' })
@@ -128,7 +131,7 @@ describe('SyncDeviceInfo State Machine', () => {
     await implementation.getDeviceFromMPS({ input: context })
     expect(getSpy).toHaveBeenCalledWith(
       `${config.mps_server}/api/v1/devices/abc%2F..%2Fstats%3Fx%3D1?tenantId=tenant%20A`,
-      {}
+      { signal: devices[clientId].disconnectController.signal }
     )
   })
   it('should return null when MPS has no deviceInfo for the device', async () => {

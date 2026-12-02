@@ -44,7 +44,8 @@ import {
   messageAfterErrorMachine,
   returnValueOf,
   stepFailure,
-  mpsRequestOptions,
+  ClientDisconnectedError,
+  mpsRequest,
   requireConnectedClient,
   sleepWhileConnected
 } from './common.js'
@@ -216,12 +217,11 @@ export class Activation {
     const clientObj = devices[input.clientId]
     try {
       if (input.profile != null) {
-        const result = await got(
-          `${Environment.Config.mps_server}/api/v1/devices/${clientObj.uuid}?tenantId=${input.profile.tenantId}`,
-          {
-            ...mpsRequestOptions(input.clientId),
+        const result = await mpsRequest(input.clientId, (options) =>
+          got(`${Environment.Config.mps_server}/api/v1/devices/${clientObj.uuid}?tenantId=${input.profile.tenantId}`, {
+            ...options,
             method: 'GET'
-          }
+          })
         )
 
         if (result?.body != null && result?.body !== '') {
@@ -242,7 +242,7 @@ export class Activation {
       return false // if we have a success repsonse, but no result -- it means the device belongs to another tenant --
       // prevent activation without unprovision first.
     } catch (err) {
-      requireConnectedClient(input.clientId) // a cancelled lookup does not mean the device is unregistered
+      if (err instanceof ClientDisconnectedError) throw err
       return true // no one has registered this device and can be activated
     }
   }
@@ -793,11 +793,11 @@ export class Activation {
       if (input.friendlyName != null) {
         jsonData.friendlyName = input.friendlyName
       }
-      await got.post(url, { ...mpsRequestOptions(clientId), json: jsonData })
+      await mpsRequest(clientId, (options) => got.post(url, { ...options, json: jsonData }))
       clientObj.registeredInMPS = true // device now known to MPS (issue #2665)
       return true
     } catch (err) {
-      requireConnectedClient(clientId) // a cancelled request is not an MPS failure: report nothing
+      if (err instanceof ClientDisconnectedError) throw err
       MqttProvider.publishEvent('fail', ['Activator'], 'unable to register metadata with MPS', clientObj.uuid)
       this.logger.error('unable to register metadata with MPS', err)
     }

@@ -18,7 +18,7 @@ import { doneFail, doneSuccess } from './doneResponse.js'
 import got from 'got'
 import { Environment } from '../../utils/Environment.js'
 import { devices } from '../../devices.js'
-import { invokeWsmanCall, mpsRequestOptions, requireConnectedClient } from '../common.js'
+import { invokeWsmanCall, mpsRequest, requireConnectedClient } from '../common.js'
 import { Error as ErrorStateMachine } from './../error.js'
 import { SecretManagerCreatorFactory } from '../../factories/SecretManagerCreatorFactory.js'
 
@@ -91,7 +91,7 @@ export class SyncHostName {
       hostname: input.hostNameInfo.hostname,
       dnsSuffix: input.hostNameInfo.dnsSuffixOS
     }
-    const rsp = await got.patch(url, { ...mpsRequestOptions(input.clientId), json: jsonData })
+    const rsp = await mpsRequest(input.clientId, (options) => got.patch(url, { ...options, json: jsonData }))
     if (rsp.statusCode !== 200) {
       throw new HttpResponseError(rsp.statusMessage != null ? rsp.statusMessage : '', rsp.statusCode)
     }

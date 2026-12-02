@@ -10,7 +10,8 @@ import {
   coalesceMessage,
   HttpResponseError,
   invokeWsmanCall,
-  mpsRequestOptions,
+  ClientDisconnectedError,
+  mpsRequest,
   requireConnectedClient,
   failAt,
   failureAfterErrorMachine,
@@ -127,9 +128,9 @@ export class ChangePassword {
     let rsp: any
     let rsperr: any
     try {
-      rsp = await got.delete(url, mpsRequestOptions(input.clientId))
+      rsp = await mpsRequest(input.clientId, (options) => got.delete(url, options))
     } catch (error) {
-      requireConnectedClient(input.clientId) // a cancelled request is not an MPS failure
+      if (error instanceof ClientDisconnectedError) throw error
       rsperr = error
     }
     if (rsp === undefined && rsperr.response.statusCode !== 404) {

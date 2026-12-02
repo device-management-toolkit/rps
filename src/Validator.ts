@@ -16,7 +16,7 @@ import { AMTUserName } from './utils/constants.js'
 import { Environment } from './utils/Environment.js'
 import got from 'got'
 import { devices } from './devices.js'
-import { mpsRequestOptions, requireConnectedClient } from './stateMachines/common.js'
+import { ClientDisconnectedError, mpsRequest, requireConnectedClient } from './stateMachines/common.js'
 import { type AMTConfiguration } from './models/index.js'
 import { type Configurator } from './Configurator.js'
 import { type DeviceCredentials } from './interfaces/ISecretManagerService.js'
@@ -209,19 +209,16 @@ export class Validator implements IValidator {
     let tags: any[]
     if (profile.tags != null && profile?.tags.length > 0) {
       tags = profile.tags
-      try {
-        await got(`${Environment.Config.mps_server}/api/v1/devices`, {
-          ...(clientId != null ? mpsRequestOptions(clientId) : {}),
+      await mpsRequest(clientId, (options) =>
+        got(`${Environment.Config.mps_server}/api/v1/devices`, {
+          ...options,
           method: 'PATCH',
           json: {
             guid: uuid,
             tags
           }
         })
-      } catch (error) {
-        if (clientId != null) requireConnectedClient(clientId) // a cancelled request is a disconnect, not an MPS failure
-        throw error
-      }
+      )
     }
   }
 
@@ -363,9 +360,11 @@ export class Validator implements IValidator {
     }
     let isRegistered = false
     try {
-      const result = await got(
-        `${Environment.Config.mps_server}/api/v1/devices/${msg.payload.uuid}?tenantId=${encodeURIComponent(profile.tenantId ?? '')}`,
-        { ...(clientId != null ? mpsRequestOptions(clientId) : {}), method: 'GET' }
+      const result = await mpsRequest(clientId, (options) =>
+        got(
+          `${Environment.Config.mps_server}/api/v1/devices/${msg.payload.uuid}?tenantId=${encodeURIComponent(profile.tenantId ?? '')}`,
+          { ...options, method: 'GET' }
+        )
       )
       if (result?.body != null && result.body !== '') {
         try {
@@ -377,7 +376,7 @@ export class Validator implements IValidator {
         }
       }
     } catch (err) {
-      if (clientId != null) requireConnectedClient(clientId) // a cancelled lookup must not allow the activation
+      if (err instanceof ClientDisconnectedError) throw err
       this.logger.debug(`MPS lookup for ${msg.payload.uuid} failed (${err?.message ?? err}); allowing activation`)
       return
     }

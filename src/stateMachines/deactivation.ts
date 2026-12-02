@@ -21,7 +21,7 @@ import {
   resolveStatusError,
   failureAfterErrorMachine,
   messageAfterErrorMachine,
-  mpsRequestOptions,
+  mpsRequest,
   stepFailure
 } from './common.js'
 
@@ -56,12 +56,14 @@ export class Deactivation {
     await this.configurator.secretsManager.deleteSecretAtPath(`devices/${devices[input.clientId].uuid}`)
 
   removeDeviceFromMPS = async ({ input }: { input: DeactivationContext }): Promise<any> =>
-    await got(
-      `${Environment.Config.mps_server}/api/v1/devices/${devices[input.clientId].uuid}?tenantId=${input.tenantId}`,
-      {
-        ...mpsRequestOptions(input.clientId),
-        method: 'DELETE'
-      }
+    await mpsRequest(input.clientId, (options) =>
+      got(
+        `${Environment.Config.mps_server}/api/v1/devices/${devices[input.clientId].uuid}?tenantId=${input.tenantId}`,
+        {
+          ...options,
+          method: 'DELETE'
+        }
+      )
     )
 
   sendMessageToDevice = ({ context }: { context: DeactivationContext }): void => {
