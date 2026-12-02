@@ -95,12 +95,6 @@ export const requireConnectedClient = (clientId: string): ClientObject => {
   return client
 }
 
-/** Options for an MPS request: it ends, together with got's own retries, when the client disconnects. */
-export const mpsRequestOptions = (clientId: string): { signal?: AbortSignal } => {
-  const signal = requireConnectedClient(clientId).disconnectController?.signal
-  return signal == null ? {} : { signal }
-}
-
 /** Sleeps for `ms`, ending early with ClientDisconnectedError if the client disconnects meanwhile. */
 export const sleepWhileConnected = async (clientId: string, ms: number): Promise<void> => {
   const signal = requireConnectedClient(clientId).disconnectController?.signal
@@ -238,7 +232,6 @@ const invokeWsmanCallViaTLSTunnel = async <T>(context: any, message: string): Pr
       })
       invokeWsmanLogger.info(`TLS tunnel established`)
     } catch (err) {
-      requireConnectedClient(clientId) // a closed tunnel after a disconnect is not a TLS failure
       invokeWsmanLogger.error(`TLS tunnel connect failed: ${(err as Error).message}`)
       clientObj.tlsTunnelManager = undefined
       clientObj.tlsTunnelSessionId = undefined
@@ -507,26 +500,16 @@ const invokeEnterpriseAssistantCallInternal = async (context: any): Promise<Ente
 }
 
 const invokeEnterpriseAssistantCall = async (context: any): Promise<EnterpriseAssistantMessage> => {
-  const { clientId } = context
-  const signal = requireConnectedClient(clientId).disconnectController?.signal
   let timer: ReturnType<typeof setTimeout> | undefined
-  let onAbort: (() => void) | undefined
   try {
     return await Promise.race([
       invokeEnterpriseAssistantCallInternal(context),
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => reject(new EA_TIMEOUT_ERROR()), Environment.Config.delay_timer * 1000)
-      }),
-      // A disconnect ends the wait instead of letting it run into its timeout.
-      new Promise<never>((_resolve, reject) => {
-        onAbort = () => reject(new ClientDisconnectedError(clientId))
-        signal?.addEventListener('abort', onAbort, { once: true })
       })
     ])
   } finally {
     clearTimeout(timer)
-    if (onAbort != null) signal?.removeEventListener('abort', onAbort)
-    if (signal?.aborted === true) delete promises[clientId] // the client is gone; nobody will read its reply
   }
 }
 

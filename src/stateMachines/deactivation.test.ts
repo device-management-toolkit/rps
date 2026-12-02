@@ -29,7 +29,6 @@ vi.mock('./common.js', async () => {
   const { HttpResponseError, coalesceMessage, isDigestRealmValid } = actual
   return {
     invokeWsmanCall: invokeWsmanCallSpy,
-    mpsRequestOptions: actual.mpsRequestOptions,
     invokeEnterpriseAssistantCall: vi.fn(),
     processTLSTunnelResponse: vi.fn(),
     resolveStatusError: actual.resolveStatusError,

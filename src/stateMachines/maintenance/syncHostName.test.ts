@@ -28,8 +28,6 @@ vi.mock('../common.js', async () => {
   const { HttpResponseError, coalesceMessage } = actual
   return {
     invokeWsmanCall: invokeWsmanCallSpy,
-    requireConnectedClient: actual.requireConnectedClient,
-    mpsRequestOptions: actual.mpsRequestOptions,
     HttpResponseError,
     coalesceMessage,
     failAt: actual.failAt,

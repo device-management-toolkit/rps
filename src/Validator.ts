@@ -16,7 +16,6 @@ import { AMTUserName } from './utils/constants.js'
 import { Environment } from './utils/Environment.js'
 import got from 'got'
 import { devices } from './devices.js'
-import { mpsRequestOptions, requireConnectedClient } from './stateMachines/common.js'
 import { type AMTConfiguration } from './models/index.js'
 import { type Configurator } from './Configurator.js'
 import { type DeviceCredentials } from './interfaces/ISecretManagerService.js'
@@ -205,23 +204,17 @@ export class Validator implements IValidator {
     return isValidRealm
   }
 
-  async updateTags(uuid: string, profile: AMTConfiguration, clientId?: string): Promise<void> {
+  async updateTags(uuid: string, profile: AMTConfiguration): Promise<void> {
     let tags: any[]
     if (profile.tags != null && profile?.tags.length > 0) {
       tags = profile.tags
-      try {
-        await got(`${Environment.Config.mps_server}/api/v1/devices`, {
-          ...(clientId != null ? mpsRequestOptions(clientId) : {}),
-          method: 'PATCH',
-          json: {
-            guid: uuid,
-            tags
-          }
-        })
-      } catch (error) {
-        if (clientId != null) requireConnectedClient(clientId) // a cancelled request is a disconnect, not an MPS failure
-        throw error
-      }
+      await got(`${Environment.Config.mps_server}/api/v1/devices`, {
+        method: 'PATCH',
+        json: {
+          guid: uuid,
+          tags
+        }
+      })
     }
   }
 
@@ -320,7 +313,7 @@ export class Validator implements IValidator {
     switch (msg.payload.currentMode) {
       case 0: {
         this.logger.debug(`Device ${msg.payload.uuid} is in pre-provisioning mode`)
-        await this.verifyDeviceNotAlreadyRegistered(msg, profile, clientId)
+        await this.verifyDeviceNotAlreadyRegistered(msg, profile)
         break
       }
       case 1: {
@@ -357,7 +350,7 @@ export class Validator implements IValidator {
    * when MPS cannot answer. A non-empty response that is not parseable JSON is treated as "registered" (fail closed),
    * matching getDeviceFromMPS in the activation state machine.
    */
-  async verifyDeviceNotAlreadyRegistered(msg: ClientMsg, profile: AMTConfiguration, clientId?: string): Promise<void> {
+  async verifyDeviceNotAlreadyRegistered(msg: ClientMsg, profile: AMTConfiguration): Promise<void> {
     if (Environment.Config.prevent_orphaned_devices !== true) {
       return
     }
@@ -365,7 +358,7 @@ export class Validator implements IValidator {
     try {
       const result = await got(
         `${Environment.Config.mps_server}/api/v1/devices/${msg.payload.uuid}?tenantId=${encodeURIComponent(profile.tenantId ?? '')}`,
-        { ...(clientId != null ? mpsRequestOptions(clientId) : {}), method: 'GET' }
+        { method: 'GET' }
       )
       if (result?.body != null && result.body !== '') {
         try {
@@ -377,7 +370,6 @@ export class Validator implements IValidator {
         }
       }
     } catch (err) {
-      if (clientId != null) requireConnectedClient(clientId) // a cancelled lookup must not allow the activation
       this.logger.debug(`MPS lookup for ${msg.payload.uuid} failed (${err?.message ?? err}); allowing activation`)
       return
     }
@@ -420,8 +412,7 @@ export class Validator implements IValidator {
       }
       msg.payload.password = amtDevice.AMT_PASSWORD
       this.logger.debug(`AMT password found for Device ${msg.payload.uuid}`)
-      requireConnectedClient(clientId) // the credential read above awaited; do not update MPS for a client that has gone
-      await this.updateTags(msg.payload.uuid, msg.payload.profile, clientId)
+      await this.updateTags(msg.payload.uuid, msg.payload.profile)
       if (clientObj.action === ClientAction.ADMINCTLMODE || clientObj.action === ClientAction.CLIENTCTLMODE) {
         clientObj.amtPassword = amtDevice.AMT_PASSWORD
         if (clientObj.action === ClientAction.ADMINCTLMODE) {

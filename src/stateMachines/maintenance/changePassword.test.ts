@@ -30,8 +30,6 @@ vi.mock('../common.js', async () => {
   const { isDigestRealmValid, HttpResponseError, coalesceMessage } = actual
   return {
     invokeWsmanCall: invokeWsmanCallSpy,
-    requireConnectedClient: actual.requireConnectedClient,
-    mpsRequestOptions: actual.mpsRequestOptions,
     isDigestRealmValid,
     HttpResponseError,
     coalesceMessage,

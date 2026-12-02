@@ -4,13 +4,7 @@
  **********************************************************************/
 
 import { assign, fromPromise, setup } from 'xstate'
-import {
-  type CommonMaintenanceContext,
-  coalesceMessage,
-  failAt,
-  HttpResponseError,
-  mpsRequestOptions
-} from '../common.js'
+import { type CommonMaintenanceContext, coalesceMessage, failAt, HttpResponseError } from '../common.js'
 import Logger from '../../Logger.js'
 import { doneFail, doneSuccess } from './doneResponse.js'
 import { devices } from '../../devices.js'
@@ -65,7 +59,7 @@ export class SyncDeviceInfo {
     const guid = encodeURIComponent(clientObj.uuid ?? '')
     const tenantId = encodeURIComponent(clientObj.ClientData?.tenantId ?? '')
     const url = `${Environment.Config.mps_server}/api/v1/devices/${guid}?tenantId=${tenantId}`
-    const rsp = await got.get(url, mpsRequestOptions(input.clientId))
+    const rsp = await got.get(url)
     if (rsp?.body == null || rsp.body === '') {
       return null
     }
@@ -106,7 +100,7 @@ export class SyncDeviceInfo {
       deviceInfo: deviceinfo
     }
 
-    const rsp = await got.patch(url, { ...mpsRequestOptions(input.clientId), json: jsonData })
+    const rsp = await got.patch(url, { json: jsonData })
     if (rsp.statusCode !== 200) {
       throw new HttpResponseError(rsp.statusMessage ? rsp.statusMessage : '', rsp.statusCode)
     }

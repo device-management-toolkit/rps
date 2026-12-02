@@ -10,8 +10,6 @@ import {
   coalesceMessage,
   HttpResponseError,
   invokeWsmanCall,
-  mpsRequestOptions,
-  requireConnectedClient,
   failAt,
   failureAfterErrorMachine,
   messageAfterErrorMachine
@@ -109,7 +107,6 @@ export class ChangePassword {
       credentials = { AMT_PASSWORD: '', MEBX_PASSWORD: '' }
     }
     if (input.updatedPassword != null) {
-      requireConnectedClient(input.clientId) // the reads above awaited; never write for a client that has gone
       credentials.AMT_PASSWORD = clientObj.amtPassword = input.updatedPassword
       logger.debug(`saving DeviceCredentials for ${clientObj.uuid}`)
       const writtenCredentials = await secretMgr.writeSecretWithObject(`devices/${clientObj.uuid}`, credentials)
@@ -127,9 +124,8 @@ export class ChangePassword {
     let rsp: any
     let rsperr: any
     try {
-      rsp = await got.delete(url, mpsRequestOptions(input.clientId))
+      rsp = await got.delete(url)
     } catch (error) {
-      requireConnectedClient(input.clientId) // a cancelled request is not an MPS failure
       rsperr = error
     }
     if (rsp === undefined && rsperr.response.statusCode !== 404) {

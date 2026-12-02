@@ -21,7 +21,6 @@ import {
   resolveStatusError,
   failureAfterErrorMachine,
   messageAfterErrorMachine,
-  mpsRequestOptions,
   stepFailure
 } from './common.js'
 
@@ -59,7 +58,6 @@ export class Deactivation {
     await got(
       `${Environment.Config.mps_server}/api/v1/devices/${devices[input.clientId].uuid}?tenantId=${input.tenantId}`,
       {
-        ...mpsRequestOptions(input.clientId),
         method: 'DELETE'
       }
     )

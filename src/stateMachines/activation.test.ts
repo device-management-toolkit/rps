@@ -37,7 +37,6 @@ vi.mock('./common.js', async () => {
   const { HttpResponseError, coalesceMessage, isDigestRealmValid } = actual
   return {
     invokeWsmanCall: invokeWsmanCallSpy,
-    ClientDisconnectedError: actual.ClientDisconnectedError,
     invokeEnterpriseAssistantCall: vi.fn(),
     processTLSTunnelResponse: vi.fn(),
     sendProgressToDevice: sendProgressToDeviceSpy,
@@ -57,8 +56,6 @@ vi.mock('./common.js', async () => {
     failureAfterErrorMachine: actual.failureAfterErrorMachine,
 
     messageAfterErrorMachine: actual.messageAfterErrorMachine,
-    requireConnectedClient: actual.requireConnectedClient,
-    mpsRequestOptions: actual.mpsRequestOptions,
     sleepWhileConnected: actual.sleepWhileConnected,
     HttpResponseError,
     isDigestRealmValid,
