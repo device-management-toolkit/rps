@@ -44,8 +44,9 @@ import {
   messageAfterErrorMachine,
   returnValueOf,
   stepFailure,
-  sleepWhileConnected,
-  requireConnectedClient
+  mpsRequestOptions,
+  requireConnectedClient,
+  sleepWhileConnected
 } from './common.js'
 import ClientResponseMsg from '../utils/ClientResponseMsg.js'
 import { Unconfiguration } from './unconfiguration.js'
@@ -218,6 +219,7 @@ export class Activation {
         const result = await got(
           `${Environment.Config.mps_server}/api/v1/devices/${clientObj.uuid}?tenantId=${input.profile.tenantId}`,
           {
+            ...mpsRequestOptions(input.clientId),
             method: 'GET'
           }
         )
@@ -240,6 +242,7 @@ export class Activation {
       return false // if we have a success repsonse, but no result -- it means the device belongs to another tenant --
       // prevent activation without unprovision first.
     } catch (err) {
+      requireConnectedClient(input.clientId) // a cancelled lookup does not mean the device is unregistered
       return true // no one has registered this device and can be activated
     }
   }
@@ -735,6 +738,7 @@ export class Activation {
       return false
     }
 
+    requireConnectedClient(input.clientId) // the read above awaited; never write for a client that has gone
     await this.configurator.secretsManager.writeSecretWithObject(`devices/${clientObj.uuid}`, data, {
       hostname: clientObj.hostname
     })
@@ -789,10 +793,11 @@ export class Activation {
       if (input.friendlyName != null) {
         jsonData.friendlyName = input.friendlyName
       }
-      await got.post(url, { json: jsonData })
+      await got.post(url, { ...mpsRequestOptions(clientId), json: jsonData })
       clientObj.registeredInMPS = true // device now known to MPS (issue #2665)
       return true
     } catch (err) {
+      requireConnectedClient(clientId) // a cancelled request is not an MPS failure: report nothing
       MqttProvider.publishEvent('fail', ['Activator'], 'unable to register metadata with MPS', clientObj.uuid)
       this.logger.error('unable to register metadata with MPS', err)
     }
@@ -1488,6 +1493,7 @@ export class Activation {
       TLS_ISSUED_CERTIFICATE: clientObj.tls.issuedCertPEM
     }
 
+    requireConnectedClient(input.clientId) // the read above awaited; never write for a client that has gone
     await this.configurator.secretsManager.writeSecretWithObject(`devices/${clientObj.uuid}`, data, {
       hostname: clientObj.hostname
     })

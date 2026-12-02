@@ -27,6 +27,8 @@ import {
   invokeWsmanCall,
   sendProgressToDevice,
   recordComponentResult,
+  mpsRequestOptions,
+  requireConnectedClient,
   componentFailureResult,
   failAt,
   returnValueOf
@@ -89,6 +91,7 @@ export class CIRAConfiguration {
       }
     }
 
+    requireConnectedClient(input.clientId) // the read above awaited; never write for a client that has gone
     const data = await this.configurator.secretsManager.writeSecretWithObject(`devices/${clientObj.uuid}`, secretData)
     return data
   }
@@ -105,6 +108,7 @@ export class CIRAConfiguration {
 
   saveDeviceToMPS = async ({ input }: { input: CIRAConfigContext }): Promise<any> => {
     const data = await got(`${Environment.Config.mps_server}/api/v1/devices`, {
+      ...mpsRequestOptions(input.clientId),
       method: 'POST',
       json: {
         guid: devices[input.clientId].uuid,

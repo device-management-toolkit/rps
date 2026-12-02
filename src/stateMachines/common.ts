@@ -95,6 +95,12 @@ export const requireConnectedClient = (clientId: string): ClientObject => {
   return client
 }
 
+/** Options for an MPS request: it ends, together with got's own retries, when the client disconnects. */
+export const mpsRequestOptions = (clientId: string): { signal?: AbortSignal } => {
+  const signal = requireConnectedClient(clientId).disconnectController?.signal
+  return signal == null ? {} : { signal }
+}
+
 /** Sleeps for `ms`, ending early with ClientDisconnectedError if the client disconnects meanwhile. */
 export const sleepWhileConnected = async (clientId: string, ms: number): Promise<void> => {
   const signal = requireConnectedClient(clientId).disconnectController?.signal
