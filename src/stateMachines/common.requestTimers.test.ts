@@ -25,6 +25,7 @@ describe('request timeout cleanup', () => {
     Environment.Config = { ...config, wsman_max_attempts: 1 }
     clientId = randomUUID()
     devices[clientId] = {
+      disconnectController: new AbortController(),
       ClientId: clientId,
       ClientSocket: { send: vi.fn() },
       ClientData: { payload: {} },

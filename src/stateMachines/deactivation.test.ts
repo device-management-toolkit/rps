@@ -65,6 +65,7 @@ describe('Deactivation State Machine', () => {
       .mockImplementation(() => 'abcdef')
     responseMessageSpy = vi.spyOn(ClientResponseMsg, 'get').mockReturnValue({} as any)
     devices[clientId] = {
+      disconnectController: new AbortController(),
       unauthCount: 0,
       ClientId: clientId,
       ClientSocket: { send: vi.fn() } as any,

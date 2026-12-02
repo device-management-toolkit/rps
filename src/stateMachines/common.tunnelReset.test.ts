@@ -17,6 +17,7 @@ let originalConfig: any
 
 function tlsDevice(): void {
   devices[clientId] = {
+    disconnectController: new AbortController(),
     uuid: clientId,
     tlsEnforced: true,
     activationStatus: true,

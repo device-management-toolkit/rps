@@ -74,6 +74,7 @@ describe('WiFi Network Configuration', () => {
       ieee8021xProfileObject: { profileName: 'test-profile', authenticationProtocol: 0 }
     }
     devices[clientId] = {
+      disconnectController: new AbortController(),
       unauthCount: 0,
       ClientId: clientId,
       ClientSocket: { send: vi.fn() } as any,

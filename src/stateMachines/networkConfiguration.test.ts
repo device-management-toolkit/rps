@@ -68,6 +68,7 @@ describe('Network Configuration', () => {
 
   beforeEach(() => {
     devices[clientId] = {
+      disconnectController: new AbortController(),
       unauthCount: 0,
       ClientId: clientId,
       ClientSocket: { send: vi.fn() } as any,
