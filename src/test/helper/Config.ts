@@ -12,6 +12,7 @@ import { devices } from '../../devices.js'
 export function setupTestClient(): string {
   const clientId = randomUUID()
   devices[clientId] = {
+    disconnectController: new AbortController(),
     ClientId: clientId,
     ClientSocket: { send: vi.fn() } as any,
     unauthCount: 0

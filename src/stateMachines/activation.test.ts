@@ -115,6 +115,7 @@ describe('Activation State Machine', () => {
   beforeEach(() => {
     activation = new Activation()
     devices[clientId] = {
+      disconnectController: new AbortController(),
       unauthCount: 0,
       ClientId: clientId,
       ClientSocket: { send: vi.fn() } as any,
@@ -4111,6 +4112,7 @@ describe('TLS reconfiguration reuse optimizations', () => {
     responses = []
     requests = []
     devices[syntheticId] = {
+      disconnectController: new AbortController(),
       uuid: syntheticId,
       hostname: 'test-device',
       tlsEnforced: true,

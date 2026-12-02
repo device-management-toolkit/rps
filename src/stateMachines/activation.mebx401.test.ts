@@ -34,7 +34,12 @@ const tlsAcmContext = {
 
 beforeEach(() => {
   Environment.Config = config
-  devices[clientId] = { uuid: clientId, status: {}, ClientData: { payload: {} } } as any
+  devices[clientId] = {
+    disconnectController: new AbortController(),
+    uuid: clientId,
+    status: {},
+    ClientData: { payload: {} }
+  } as any
 })
 
 const authenticationSteps = [

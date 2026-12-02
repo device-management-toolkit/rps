@@ -84,7 +84,7 @@ describe('componentFailureResult', () => {
 describe('recordComponentResult with failure codes', () => {
   const clientId = randomUUID()
   beforeEach(() => {
-    devices[clientId] = { ClientId: clientId, status: {} } as any
+    devices[clientId] = { disconnectController: new AbortController(), ClientId: clientId, status: {} } as any
   })
 
   it('keeps Code, Step and AmtReturnValue on a Failure', () => {
@@ -177,7 +177,7 @@ describe('resolveStatusError', () => {
   const clientId = randomUUID()
   const fallback = { component: 'Activation' as const, code: 'RPS_ACTIVATION_FAILED', message: 'Failed' }
   beforeEach(() => {
-    devices[clientId] = { ClientId: clientId, status: {} } as any
+    devices[clientId] = { disconnectController: new AbortController(), ClientId: clientId, status: {} } as any
   })
 
   it('prefers the structured failure from context', () => {
@@ -223,6 +223,7 @@ describe('reportProvisioningFailure', () => {
   let mqttSpy: ReturnType<typeof vi.spyOn>
   beforeEach(() => {
     devices[clientId] = {
+      disconnectController: new AbortController(),
       ClientId: clientId,
       uuid: 'device-uuid',
       hostname: 'host-1',

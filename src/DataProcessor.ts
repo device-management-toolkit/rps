@@ -232,7 +232,7 @@ export class DataProcessor {
     client.operationActors = []
     // Stop first, so rejecting the pending request below cannot reach a machine's error handling.
     running.forEach((actor) => actor.stop())
-    client.disconnectController?.abort() // ends waits that are sleeping for this client
+    client.disconnectController.abort() // ends waits that are sleeping for this client
     client.tlsTunnelManager?.close()
     client.tlsTunnelManager = undefined
     if (client.pendingPromise != null) client.reject(new ClientDisconnectedError(clientId))

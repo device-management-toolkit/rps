@@ -31,6 +31,7 @@ describe('TLS State Machine', () => {
     currentStateIndex = 0
     invokeWsmanCallSpy.mockReset()
     devices[clientId] = {
+      disconnectController: new AbortController(),
       status: {},
       ClientSocket: { send: vi.fn() },
       tls: {}

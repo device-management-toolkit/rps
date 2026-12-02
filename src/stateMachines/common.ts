@@ -89,26 +89,38 @@ export class ClientDisconnectedError extends Error {
 /** Throws once the client has disconnected. Call it right before any request or write that follows an await. */
 export const requireConnectedClient = (clientId: string): ClientObject => {
   const client = devices[clientId]
-  if (client == null || client.disconnectController?.signal.aborted === true) {
+  if (client == null || client.disconnectController.signal.aborted === true) {
     throw new ClientDisconnectedError(clientId)
   }
   return client
 }
 
+/** A disposable rejection shared by operations that wait for a client response. */
+export const rejectOnDisconnect = (clientId: string): { promise: Promise<never>; dispose: () => void } => {
+  const signal = requireConnectedClient(clientId).disconnectController.signal
+  let onAbort!: () => void
+  const promise = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(new ClientDisconnectedError(clientId))
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+  return { promise, dispose: () => signal.removeEventListener('abort', onAbort) }
+}
+
 /** Sleeps for `ms`, ending early with ClientDisconnectedError if the client disconnects meanwhile. */
 export const sleepWhileConnected = async (clientId: string, ms: number): Promise<void> => {
-  const signal = requireConnectedClient(clientId).disconnectController?.signal
-  await new Promise<void>((resolve, reject) => {
-    const onAbort = (): void => {
-      clearTimeout(timer)
-      reject(new ClientDisconnectedError(clientId))
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort)
-      resolve()
-    }, ms)
-    signal?.addEventListener('abort', onAbort, { once: true })
-  })
+  const disconnect = rejectOnDisconnect(clientId)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, ms)
+      }),
+      disconnect.promise
+    ])
+  } finally {
+    clearTimeout(timer)
+    disconnect.dispose()
+  }
 }
 const invokeWsmanCallInternal = async <T>(context: any): Promise<T> => {
   const { clientId, xmlMessage, httpHandler } = context

@@ -23,7 +23,12 @@ import { GATEWAY_TIMEOUT_ERROR } from '../utils/constants.js'
 const clientId = randomUUID()
 
 beforeEach(() => {
-  devices[clientId] = { ClientId: clientId, uuid: 'device-uuid', status: {} } as any
+  devices[clientId] = {
+    disconnectController: new AbortController(),
+    ClientId: clientId,
+    uuid: 'device-uuid',
+    status: {}
+  } as any
 })
 
 describe('stepFailure', () => {

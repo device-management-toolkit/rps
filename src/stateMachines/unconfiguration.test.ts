@@ -78,6 +78,7 @@ describe('Unconfiguration State Machine', () => {
       wifiSettings: null
     } as any
     devices[clientId] = {
+      disconnectController: new AbortController(),
       unauthCount: 0,
       ClientId: clientId,
       ClientSocket: { send: vi.fn() } as any,
@@ -1272,7 +1273,7 @@ describe('TLS cleanup read optimization', () => {
     { enforced: false, mps: false },
     { enforced: false, mps: true }
   ])('retains cleanup routing for $enforced/$mps', async ({ enforced, mps }) => {
-    devices[clientId] = { tlsEnforced: enforced, status: {} } as any
+    devices[clientId] = { disconnectController: new AbortController(), tlsEnforced: enforced, status: {} } as any
     const enumerate = vi.fn(async () => ({}))
     const pull = vi.fn(async () => ({
       Envelope: { Body: { PullResponse: { Items: { AMT_TLSSettingData: [{ Enabled: true }] } } } }
@@ -1315,7 +1316,7 @@ describe('TLS cleanup read optimization', () => {
     'getEnvironmentDetectionSettings',
     'clearEnvironmentDetectionSettings'
   ])('retains failure from %s', async (failedActor) => {
-    devices[clientId] = { tlsEnforced: true, status: {} } as any
+    devices[clientId] = { disconnectController: new AbortController(), tlsEnforced: true, status: {} } as any
     const actors: any = {
       deleteRemoteAccessService: fromPromise(async () => ({})),
       getEnvironmentDetectionSettings: fromPromise(async () => ({

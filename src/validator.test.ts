@@ -23,7 +23,12 @@ Environment.Config = config
 const configurator: Configurator = new Configurator()
 const validator = new Validator(new Logger('Validator'), configurator)
 const clientId = randomUUID()
-devices[clientId] = { ClientId: clientId, ClientSocket: null as any, unauthCount: 0 } as any
+devices[clientId] = {
+  disconnectController: new AbortController(),
+  ClientId: clientId,
+  ClientSocket: null as any,
+  unauthCount: 0
+} as any
 
 let msg
 
@@ -97,7 +102,12 @@ describe('validator', () => {
     })
     test('should get device credentials from secret provider', async () => {
       const clientId = randomUUID()
-      devices[clientId] = { ClientId: clientId, ClientSocket: null as any, unauthCount: 0 } as any
+      devices[clientId] = {
+        disconnectController: new AbortController(),
+        ClientId: clientId,
+        ClientSocket: null as any,
+        unauthCount: 0
+      } as any
       msg.payload.password = 'Intel123!'
       await validator.verifyDevicePassword(msg.payload, clientId)
       expect(getSpy).toHaveBeenCalled()
@@ -371,7 +381,12 @@ describe('validator', () => {
       vi.resetAllMocks()
       msg.method = 'deactivation'
       rpsError = null
-      devices[clientId] = { ClientId: clientId, ClientSocket: null as any, unauthCount: 0 } as any
+      devices[clientId] = {
+        disconnectController: new AbortController(),
+        ClientId: clientId,
+        ClientSocket: null as any,
+        unauthCount: 0
+      } as any
       verifyAMTVersionSpy = vi.spyOn(validator, 'verifyAMTVersion')
       verifyDevicePasswordSpy = vi.spyOn(validator, 'verifyDevicePassword').mockResolvedValue()
     })
@@ -481,6 +496,7 @@ describe('validator', () => {
   describe('set next steps for Configuration', () => {
     test('should set next action NETWORKCONFIG if MEBX is already set', async () => {
       const clientObj: ClientObject = {
+        disconnectController: new AbortController(),
         ClientId: clientId,
         ClientData: null,
         action: ClientAction.ADMINCTLMODE,
@@ -502,6 +518,7 @@ describe('validator', () => {
     })
     test('should set next action NETWORKCONFIG if ClientAction is CCM', async () => {
       const clientObj: ClientObject = {
+        disconnectController: new AbortController(),
         ClientId: clientId,
         ClientData: null,
         action: ClientAction.CLIENTCTLMODE,
@@ -542,7 +559,13 @@ describe('validator', () => {
       msg.payload.currentMode = 0
       Environment.Config.prevent_orphaned_devices = false
       vi.mocked(got).mockClear()
-      devices[clientId] = { ClientId: clientId, ClientSocket: null as any, unauthCount: 0, status: {} } as any
+      devices[clientId] = {
+        disconnectController: new AbortController(),
+        ClientId: clientId,
+        ClientSocket: null as any,
+        unauthCount: 0,
+        status: {}
+      } as any
       await validator.verifyCurrentModeForActivation(msg, profile, clientId)
       expect(devices[clientId].status.Status).toBeUndefined()
       expect(got).not.toHaveBeenCalled()
@@ -550,7 +573,13 @@ describe('validator', () => {
     test('should set nothing when current mode is 0 and device has no MPS record', async () => {
       msg.payload.currentMode = 0
       Environment.Config.prevent_orphaned_devices = true
-      devices[clientId] = { ClientId: clientId, ClientSocket: null as any, unauthCount: 0, status: {} } as any
+      devices[clientId] = {
+        disconnectController: new AbortController(),
+        ClientId: clientId,
+        ClientSocket: null as any,
+        unauthCount: 0,
+        status: {}
+      } as any
       vi.mocked(got).mockClear()
       vi.mocked(got).mockResolvedValue({ body: '' } as any)
       await validator.verifyCurrentModeForActivation(msg, profile, clientId)
@@ -560,7 +589,13 @@ describe('validator', () => {
     test('should throw when current mode is 0 but a device record still exists in MPS', async () => {
       msg.payload.currentMode = 0
       Environment.Config.prevent_orphaned_devices = true
-      devices[clientId] = { ClientId: clientId, ClientSocket: null as any, unauthCount: 0, status: {} } as any
+      devices[clientId] = {
+        disconnectController: new AbortController(),
+        ClientId: clientId,
+        ClientSocket: null as any,
+        unauthCount: 0,
+        status: {}
+      } as any
       vi.mocked(got).mockResolvedValue({ body: JSON.stringify({ guid: msg.payload.uuid }) } as any)
       let rpsError: any = null
       try {
@@ -574,7 +609,13 @@ describe('validator', () => {
     test('should proceed when current mode is 0 and MPS has no record (fails open)', async () => {
       msg.payload.currentMode = 0
       Environment.Config.prevent_orphaned_devices = true
-      devices[clientId] = { ClientId: clientId, ClientSocket: null as any, unauthCount: 0, status: {} } as any
+      devices[clientId] = {
+        disconnectController: new AbortController(),
+        ClientId: clientId,
+        ClientSocket: null as any,
+        unauthCount: 0,
+        status: {}
+      } as any
       vi.mocked(got).mockClear()
       vi.mocked(got).mockRejectedValue(new Error('Response code 404'))
       await validator.verifyCurrentModeForActivation(msg, profile, clientId)
@@ -584,7 +625,13 @@ describe('validator', () => {
     test('should throw when current mode is 0 and MPS returns a non-empty unparseable body (fails closed)', async () => {
       msg.payload.currentMode = 0
       Environment.Config.prevent_orphaned_devices = true
-      devices[clientId] = { ClientId: clientId, ClientSocket: null as any, unauthCount: 0, status: {} } as any
+      devices[clientId] = {
+        disconnectController: new AbortController(),
+        ClientId: clientId,
+        ClientSocket: null as any,
+        unauthCount: 0,
+        status: {}
+      } as any
       vi.mocked(got).mockResolvedValue({ body: 'not json' } as any)
       await expect(validator.verifyCurrentModeForActivation(msg, profile, clientId)).rejects.toThrow(
         'already has a record in MPS'
@@ -594,7 +641,13 @@ describe('validator', () => {
       msg.payload.currentMode = 0
       Environment.Config.prevent_orphaned_devices = true
       profile.tenantId = 'a b/c'
-      devices[clientId] = { ClientId: clientId, ClientSocket: null as any, unauthCount: 0, status: {} } as any
+      devices[clientId] = {
+        disconnectController: new AbortController(),
+        ClientId: clientId,
+        ClientSocket: null as any,
+        unauthCount: 0,
+        status: {}
+      } as any
       vi.mocked(got).mockClear()
       vi.mocked(got).mockResolvedValue({ body: '' } as any)
       await validator.verifyCurrentModeForActivation(msg, profile, clientId)
