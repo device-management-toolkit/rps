@@ -1,3 +1,26 @@
+## [2.52.1](https://github.com/device-management-toolkit/rps/compare/v2.52.0...v2.52.1) (2026-11-30)
+
+# [2.52.0](https://github.com/device-management-toolkit/rps/compare/v2.51.0...v2.52.0) (2026-11-30)
+
+
+### Features
+
+* **utils:** name AMT return values using wsman-messages tables ([#3038](https://github.com/device-management-toolkit/rps/issues/3038)) ([2a3f4e7](https://github.com/device-management-toolkit/rps/commit/2a3f4e770f0387b17cee80fb6af18b42ea19115d)), closes [#2999](https://github.com/device-management-toolkit/rps/issues/2999)
+
+# [2.51.0](https://github.com/device-management-toolkit/rps/compare/v2.50.0...v2.51.0) (2026-11-30)
+
+
+### Features
+
+* **maintenance:** report structured failure for maintenance tasks ([#3032](https://github.com/device-management-toolkit/rps/issues/3032)) ([29ebcf8](https://github.com/device-management-toolkit/rps/commit/29ebcf8c0ae3717b618128e1985b57f74d3c4de2)), closes [#2999](https://github.com/device-management-toolkit/rps/issues/2999) [#2999](https://github.com/device-management-toolkit/rps/issues/2999)
+
+# [2.50.0](https://github.com/device-management-toolkit/rps/compare/v2.49.0...v2.50.0) (2026-11-30)
+
+
+### Features
+
+* **state-machine:** record failure code and step on component results ([#3031](https://github.com/device-management-toolkit/rps/issues/3031)) ([8f05c54](https://github.com/device-management-toolkit/rps/commit/8f05c54c1797a9397a434ace912e7f2c98474541)), closes [#2999](https://github.com/device-management-toolkit/rps/issues/2999)
+
 # [2.49.0](https://github.com/device-management-toolkit/rps/compare/v2.48.3...v2.49.0) (2026-11-28)
 
 
