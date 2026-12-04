@@ -820,7 +820,12 @@ export class Activation {
       if (input.friendlyName != null) {
         jsonData.friendlyName = input.friendlyName
       }
-      await got.post(`${Environment.Config.mps_server}/api/v1/devices`, { json: jsonData })
+      // Independent of the RPC connection: rpc-go closes it after the terminal reply.
+      // Bound this best-effort final write; POST is not retried.
+      await got.post(`${Environment.Config.mps_server}/api/v1/devices`, {
+        timeout: { request: 10000 },
+        json: jsonData
+      })
       clientObj.registeredInMPS = true
     } catch (err) {
       this.logger.error('unable to persist provisioning status to MPS', err)
