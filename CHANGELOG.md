@@ -1,3 +1,11 @@
+## [2.52.5](https://github.com/device-management-toolkit/rps/compare/v2.52.4...v2.52.5) (2026-12-04)
+
+
+### Bug Fixes
+
+* **state-machine:** cancel MPS requests and guard credential writes ([#3077](https://github.com/device-management-toolkit/rps/issues/3077)) ([75a849c](https://github.com/device-management-toolkit/rps/commit/75a849c52ba6d30904ec29ac58fd4cde50126a98)), closes [#3057](https://github.com/device-management-toolkit/rps/issues/3057) [#3057](https://github.com/device-management-toolkit/rps/issues/3057)
+* **state-machine:** cancel TLS and assistant waits on disconnect ([#3076](https://github.com/device-management-toolkit/rps/issues/3076)) ([d6fda0e](https://github.com/device-management-toolkit/rps/commit/d6fda0e363498950823979d8fb9d8052796e1c9a))
+
 ## [2.52.4](https://github.com/device-management-toolkit/rps/compare/v2.52.3...v2.52.4) (2026-12-04)
 
 
