@@ -244,6 +244,7 @@ const invokeWsmanCallViaTLSTunnel = async <T>(context: any, message: string): Pr
       })
       invokeWsmanLogger.info(`TLS tunnel established`)
     } catch (err) {
+      requireConnectedClient(clientId) // a closed tunnel after a disconnect is not a TLS failure
       invokeWsmanLogger.error(`TLS tunnel connect failed: ${(err as Error).message}`)
       clientObj.tlsTunnelManager = undefined
       clientObj.tlsTunnelSessionId = undefined
@@ -512,16 +513,22 @@ const invokeEnterpriseAssistantCallInternal = async (context: any): Promise<Ente
 }
 
 const invokeEnterpriseAssistantCall = async (context: any): Promise<EnterpriseAssistantMessage> => {
+  const { clientId } = context
+  const signal = requireConnectedClient(clientId).disconnectController.signal
+  const disconnect = rejectOnDisconnect(clientId)
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([
       invokeEnterpriseAssistantCallInternal(context),
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => reject(new EA_TIMEOUT_ERROR()), Environment.Config.delay_timer * 1000)
-      })
+      }),
+      disconnect.promise
     ])
   } finally {
     clearTimeout(timer)
+    disconnect.dispose()
+    if (signal.aborted) delete promises[clientId]
   }
 }
 
