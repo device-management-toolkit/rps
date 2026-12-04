@@ -56,8 +56,10 @@ vi.mock('./common.js', async () => {
     failureAfterErrorMachine: actual.failureAfterErrorMachine,
 
     messageAfterErrorMachine: actual.messageAfterErrorMachine,
-    sleepWhileConnected: actual.sleepWhileConnected,
     requireConnectedClient: actual.requireConnectedClient,
+    mpsRequest: actual.mpsRequest,
+    ClientDisconnectedError: actual.ClientDisconnectedError,
+    sleepWhileConnected: actual.sleepWhileConnected,
     HttpResponseError,
     isDigestRealmValid,
     coalesceMessage

@@ -95,6 +95,20 @@ export const requireConnectedClient = (clientId: string): ClientObject => {
   return client
 }
 
+/** Abort MPS requests and retries, normalizing disconnect errors at one boundary. */
+export const mpsRequest = async <T>(
+  clientId: string | undefined,
+  request: (options: { signal?: AbortSignal }) => Promise<T>
+): Promise<T> => {
+  const options = clientId == null ? {} : { signal: requireConnectedClient(clientId).disconnectController.signal }
+  try {
+    return await request(options)
+  } catch (error) {
+    if (clientId != null) requireConnectedClient(clientId)
+    throw error
+  }
+}
+
 /** A disposable rejection shared by operations that wait for a client response. */
 export const rejectOnDisconnect = (clientId: string): { promise: Promise<never>; dispose: () => void } => {
   const signal = requireConnectedClient(clientId).disconnectController.signal

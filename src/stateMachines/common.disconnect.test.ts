@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { devices } from '../devices.js'
 import { setupTestClient } from '../test/helper/Config.js'
-import { ClientDisconnectedError, rejectOnDisconnect, sleepWhileConnected } from './common.js'
+import { ClientDisconnectedError, mpsRequest, rejectOnDisconnect, sleepWhileConnected } from './common.js'
 
 describe('disconnect wait cleanup', () => {
   let clientId: string
@@ -51,5 +51,49 @@ describe('disconnect wait cleanup', () => {
     devices[clientId].disconnectController.abort()
     await expect(sleepWhileConnected(clientId, 1000)).rejects.toBeInstanceOf(ClientDisconnectedError)
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('MPS request error normalization', () => {
+  it('preserves genuine request failures for a connected client', async () => {
+    const clientId = setupTestClient()
+    const error = new Error('MPS unavailable')
+    try {
+      await expect(
+        mpsRequest(clientId, async () => {
+          throw error
+        })
+      ).rejects.toBe(error)
+    } finally {
+      delete devices[clientId]
+    }
+  })
+
+  it('normalizes an in-flight abort and passes the controller signal', async () => {
+    const clientId = setupTestClient()
+    const controller = devices[clientId].disconnectController
+    try {
+      await expect(
+        mpsRequest(clientId, async ({ signal }) => {
+          expect(signal).toBe(controller.signal)
+          controller.abort()
+          throw new Error('AbortError')
+        })
+      ).rejects.toBeInstanceOf(ClientDisconnectedError)
+    } finally {
+      delete devices[clientId]
+    }
+  })
+
+  it('does not start an MPS request for a missing client', async () => {
+    const request = vi.fn()
+    await expect(mpsRequest('missing', request)).rejects.toBeInstanceOf(ClientDisconnectedError)
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('preserves the lifecycle-free validation request path', async () => {
+    const request = vi.fn().mockResolvedValue('response')
+    await expect(mpsRequest(undefined, request)).resolves.toBe('response')
+    expect(request).toHaveBeenCalledWith({})
   })
 })
