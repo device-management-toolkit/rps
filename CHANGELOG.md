@@ -1,3 +1,10 @@
+## [2.52.4](https://github.com/device-management-toolkit/rps/compare/v2.52.3...v2.52.4) (2026-12-04)
+
+
+### Bug Fixes
+
+* **state-machine:** stop client actors and waits on disconnect ([#3065](https://github.com/device-management-toolkit/rps/issues/3065)) ([a1bd075](https://github.com/device-management-toolkit/rps/commit/a1bd0752d145d321637b2bc1727a075ccf86f37c)), closes [#3057](https://github.com/device-management-toolkit/rps/issues/3057) [#3057](https://github.com/device-management-toolkit/rps/issues/3057)
+
 ## [2.52.3](https://github.com/device-management-toolkit/rps/compare/v2.52.2...v2.52.3) (2026-12-04)
 
 
