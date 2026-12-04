@@ -1,3 +1,17 @@
+## [2.52.3](https://github.com/device-management-toolkit/rps/compare/v2.52.2...v2.52.3) (2026-12-04)
+
+
+### Bug Fixes
+
+* **state-machine:** clear settled request timeouts ([#3075](https://github.com/device-management-toolkit/rps/issues/3075)) ([d459c9e](https://github.com/device-management-toolkit/rps/commit/d459c9e403425b32a7fa8c014e69e369b4ebaeeb))
+
+## [2.52.2](https://github.com/device-management-toolkit/rps/compare/v2.52.1...v2.52.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **activation:** bound final provisioning status persistence ([#3078](https://github.com/device-management-toolkit/rps/issues/3078)) ([4fc596b](https://github.com/device-management-toolkit/rps/commit/4fc596bd62fe1bb07bb1a9eade13031b6942938e))
+
 ## [2.52.1](https://github.com/device-management-toolkit/rps/compare/v2.52.0...v2.52.1) (2026-11-30)
 
 # [2.52.0](https://github.com/device-management-toolkit/rps/compare/v2.51.0...v2.52.0) (2026-11-30)
