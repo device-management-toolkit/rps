@@ -27,6 +27,7 @@ describe('processTLSTunnelResponse', () => {
     resolveSpy = vi.fn()
     rejectSpy = vi.fn()
     devices[clientId] = {
+      disconnectController: new AbortController(),
       ClientSocket: { send: vi.fn() } as any,
       pendingPromise: Promise.resolve(),
       resolve: resolveSpy,
@@ -156,6 +157,7 @@ describe('invokeWsmanCall TLS error cleanup', () => {
       endInput: (onEnd: () => void) => onEnd()
     }
     devices[clientId] = {
+      disconnectController: new AbortController(),
       ClientSocket: { send: vi.fn() } as any,
       connectionParams: { guid: clientId, port: 16992, digestChallenge: null },
       tlsEnforced: true,

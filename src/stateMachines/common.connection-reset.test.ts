@@ -60,6 +60,7 @@ describe('invokeWsmanCall CONNECTION_RESET_ERROR retry', () => {
     }
 
     devices[clientId] = {
+      disconnectController: new AbortController(),
       ClientSocket: { send: vi.fn() } as any,
       connectionParams: { guid: clientId, port: 16992, digestChallenge: null },
       tlsEnforced: true,

@@ -23,6 +23,7 @@ import {
 import Logger from '../Logger.js'
 import { type HttpHandler } from '../HttpHandler.js'
 import {
+  type ClientObject,
   type ComponentResult,
   type ComponentResults,
   type FailureComponent,
@@ -74,6 +75,51 @@ export class HttpResponseError extends Error {
     this.name = this.constructor.name
     this.statusCode = statusCode
     Error.captureStackTrace(this, this.constructor)
+  }
+}
+
+/** The rpc-go client disconnected, so nothing more is sent to its device. */
+export class ClientDisconnectedError extends Error {
+  constructor(clientId: string) {
+    super(`Client ${clientId} disconnected`)
+    this.name = 'ClientDisconnectedError'
+  }
+}
+
+/** Throws once the client has disconnected. Call it right before any request or write that follows an await. */
+export const requireConnectedClient = (clientId: string): ClientObject => {
+  const client = devices[clientId]
+  if (client == null || client.disconnectController.signal.aborted === true) {
+    throw new ClientDisconnectedError(clientId)
+  }
+  return client
+}
+
+/** A disposable rejection shared by operations that wait for a client response. */
+export const rejectOnDisconnect = (clientId: string): { promise: Promise<never>; dispose: () => void } => {
+  const signal = requireConnectedClient(clientId).disconnectController.signal
+  let onAbort!: () => void
+  const promise = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(new ClientDisconnectedError(clientId))
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+  return { promise, dispose: () => signal.removeEventListener('abort', onAbort) }
+}
+
+/** Sleeps for `ms`, ending early with ClientDisconnectedError if the client disconnects meanwhile. */
+export const sleepWhileConnected = async (clientId: string, ms: number): Promise<void> => {
+  const disconnect = rejectOnDisconnect(clientId)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, ms)
+      }),
+      disconnect.promise
+    ])
+  } finally {
+    clearTimeout(timer)
+    disconnect.dispose()
   }
 }
 const invokeWsmanCallInternal = async <T>(context: any): Promise<T> => {
@@ -336,7 +382,7 @@ const invokeWsmanCall = async <T>(context: any, maxRetries = 0, timeoutMs?: numb
   if (clientObj?.amtReconfiguring === true) {
     const delaySeconds = Environment.Config.delay_tls_timer
     invokeWsmanLogger.info(`Waiting ${delaySeconds}s for AMT TLS reconfiguration...`)
-    await new Promise((resolve) => setTimeout(resolve, delaySeconds * 1000))
+    await sleepWhileConnected(clientId, delaySeconds * 1000)
     clientObj.amtReconfiguring = false
   }
 
@@ -347,6 +393,8 @@ const invokeWsmanCall = async <T>(context: any, maxRetries = 0, timeoutMs?: numb
   const retryDelayMs = Environment.Config.delay_tls_timer * 1000
 
   while (retriesUsed < maxAttempts) {
+    // Every request, including each retry, passes here: once the client is gone, nothing more is sent.
+    requireConnectedClient(clientId)
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const result = await Promise.race([
@@ -402,7 +450,7 @@ const invokeWsmanCall = async <T>(context: any, maxRetries = 0, timeoutMs?: numb
           invokeWsmanLogger.info(
             `Retryable WSMAN error (${errorType}); retry ${retriesUsed}/${maxAttempts - 1}, waiting ${configuredDelaySeconds}s (${retryDelayMs}ms) before retry... (Error: ${(error as any)?.message})`
           )
-          await new Promise((resolve) => setTimeout(resolve, retryDelayMs))
+          await sleepWhileConnected(clientId, retryDelayMs)
           clientObj.amtReconfiguring = false
         } else {
           invokeWsmanLogger.warn(
@@ -445,7 +493,7 @@ const invokeWsmanCall = async <T>(context: any, maxRetries = 0, timeoutMs?: numb
       }
       throw error
     } finally {
-      clearTimeout(timer) // a settled request must not leave its timeout running
+      clearTimeout(timer) // a settled or released request must not leave its timeout running
     }
   }
   return await Promise.reject(new Error('Max retries reached'))

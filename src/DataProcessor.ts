@@ -23,7 +23,9 @@ import { SyncHostNameEventType } from './stateMachines/maintenance/syncHostName.
 import { SyncIPEventType } from './stateMachines/maintenance/syncIP.js'
 import { SyncDeviceInfoEventType } from './stateMachines/maintenance/syncDeviceInfo.js'
 import { devices } from './devices.js'
+import { ClientDisconnectedError, requireConnectedClient } from './stateMachines/common.js'
 import { traceStateTransitions } from './utils/stateTransitionLog.js'
+import type { AnyActorRef } from 'xstate'
 
 export class DataProcessor {
   httpHandler: HttpHandler
@@ -90,6 +92,7 @@ export class DataProcessor {
         }
       }
     } catch (error) {
+      if (error instanceof ClientDisconnectedError) return null // expected: nobody is left to reply to
       this.logger.error(`${clientId} : Failed to process data - ${error.message}`)
       if (error instanceof RPSError) {
         return ClientResponseMsg.get(clientId, null, 'error', 'failed', error.message)
@@ -109,9 +112,10 @@ export class DataProcessor {
       `ProcessData: Parsed Message received from device ${clientMsg.payload.uuid}: ${JSON.stringify(clientMsg, null, '\t')}`
     )
     await this.validator.validateActivationMsg(clientMsg, clientId) // Validate the activation message payload
+    requireConnectedClient(clientId)
     this.setConnectionParams(clientId)
     traceStateTransitions(activation.service, clientId)
-    activation.service.start()
+    this.startOperation(clientId, activation.service)
     const event: ActivationEvent = {
       type: devices[clientId].activationStatus ? 'ACTIVATED' : 'ACTIVATION',
       clientId,
@@ -130,8 +134,9 @@ export class DataProcessor {
       `ProcessData: Parsed DEACTIVATION Message received from device ${clientMsg.payload.uuid}: ${JSON.stringify(clientMsg, null, '\t')}`
     )
     await this.validator.validateDeactivationMsg(clientMsg, clientId) // Validate the deactivation message payload
+    requireConnectedClient(clientId)
     this.setConnectionParams(clientId, 'admin', clientMsg.payload.password, clientMsg.payload.uuid)
-    deactivation.service.start()
+    this.startOperation(clientId, deactivation.service)
     deactivation.service.send({
       type: 'UNPROVISION',
       clientId,
@@ -143,6 +148,7 @@ export class DataProcessor {
 
   async handleResponse(clientMsg: ClientMsg, clientId: string): Promise<void> {
     const clientObj = devices[clientId]
+    if (clientObj == null) return // the client disconnected while this response was in flight
     let resolveValue = null
     let rejectValue: UnexpectedParseError | HttpZResponseModel | null = null
     try {
@@ -189,10 +195,52 @@ export class DataProcessor {
       `ProcessData: Parsed Maintenance message received from device ${clientMsg.payload.uuid}: ${JSON.stringify(clientMsg, null, '\t')}`
     )
     await this.validator.validateMaintenanceMsg(clientMsg, clientId)
+    requireConnectedClient(clientId)
     this.setConnectionParams(clientId, 'admin', clientMsg.payload.password, clientMsg.payload.uuid)
-    maintenance.service.start()
-    const mEvent = this.buildMaintenanceEvent(clientId, clientMsg.payload)
+    const mEvent = this.buildMaintenanceEvent(clientId, clientMsg.payload) // may throw: build it before an actor is tracked
+    this.startOperation(clientId, maintenance.service)
     maintenance.service.send(mEvent)
+  }
+
+  /** Start a state machine and remember it, so it can be stopped if the client disconnects. */
+  private startOperation(clientId: string, actor: AnyActorRef): void {
+    const client = requireConnectedClient(clientId)
+    client.operationActors = [...(client.operationActors ?? []), actor]
+    const release = (): void => {
+      client.operationActors = client.operationActors?.filter((running) => running !== actor)
+    }
+    // Rethrowing keeps the error reported: xstate reports errors thrown by an error listener as unhandled.
+    actor.subscribe({
+      complete: release,
+      error: (error) => {
+        release()
+        throw error
+      }
+    })
+    actor.start()
+  }
+
+  /**
+   * Called when the client disconnects: stop its state machines so they send nothing more, close its TLS
+   * tunnel, and release a pending request now instead of letting it run into its timeout.
+   * Requests already sent to AMT may still complete; nothing is rolled back.
+   */
+  stopClientOperations(clientId: string): void {
+    const client = devices[clientId]
+    if (client == null) return
+    const running = client.operationActors ?? []
+    client.operationActors = []
+    // Stop first, so rejecting the pending request below cannot reach a machine's error handling.
+    running.forEach((actor) => actor.stop())
+    client.disconnectController.abort() // ends waits that are sleeping for this client
+    client.tlsTunnelManager?.close()
+    client.tlsTunnelManager = undefined
+    if (client.pendingPromise != null) client.reject(new ClientDisconnectedError(clientId))
+    if (running.length > 0) {
+      this.logger.info(
+        `Stopped ${running.length} operation(s) for disconnected client ${clientId}, device ${client.uuid ?? 'unknown'}`
+      )
+    }
   }
 
   buildMaintenanceEvent(clientId: string, payload: any): MaintenanceEvent {

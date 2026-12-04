@@ -49,6 +49,7 @@ describe('Common', () => {
     Environment.Config.wsman_max_attempts = 1
     vi.useFakeTimers()
     devices[clientId] = {
+      disconnectController: new AbortController(),
       ClientSocket: {
         send: vi.fn()
       },
@@ -479,6 +480,7 @@ describe('Retained TLS identity trust', () => {
       const originalConfig = Environment.Config
       Environment.Config = { ...originalConfig, amt_post_tls_reject: verify, amt_tls_tunnel_persistent: true }
       devices[id] = {
+        disconnectController: new AbortController(),
         tlsEnforced: true,
         activationStatus: true,
         tls: { mpsRootCertPEM: 'synthetic-root', validatedCertPEM: 'synthetic-leaf' },

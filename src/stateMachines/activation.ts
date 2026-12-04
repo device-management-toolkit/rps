@@ -43,7 +43,8 @@ import {
   failureAfterErrorMachine,
   messageAfterErrorMachine,
   returnValueOf,
-  stepFailure
+  stepFailure,
+  sleepWhileConnected
 } from './common.js'
 import ClientResponseMsg from '../utils/ClientResponseMsg.js'
 import { Unconfiguration } from './unconfiguration.js'
@@ -1523,7 +1524,7 @@ export class Activation {
         this.logger.info(
           `Skipping port_switch for device ${clientObj.uuid}: already using TLS path; waiting ${delaySeconds}s for AMT TLS rollover`
         )
-        await new Promise((resolve) => setTimeout(resolve, delaySeconds * 1000))
+        await sleepWhileConnected(input.clientId, delaySeconds * 1000)
       }
 
       if (clientObj.connectionParams != null) {
