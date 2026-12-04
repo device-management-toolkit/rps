@@ -10,6 +10,9 @@ import {
   coalesceMessage,
   HttpResponseError,
   invokeWsmanCall,
+  ClientDisconnectedError,
+  mpsRequest,
+  requireConnectedClient,
   failAt,
   failureAfterErrorMachine,
   messageAfterErrorMachine
@@ -107,6 +110,7 @@ export class ChangePassword {
       credentials = { AMT_PASSWORD: '', MEBX_PASSWORD: '' }
     }
     if (input.updatedPassword != null) {
+      requireConnectedClient(input.clientId) // the reads above awaited; never write for a client that has gone
       credentials.AMT_PASSWORD = clientObj.amtPassword = input.updatedPassword
       logger.debug(`saving DeviceCredentials for ${clientObj.uuid}`)
       const writtenCredentials = await secretMgr.writeSecretWithObject(`devices/${clientObj.uuid}`, credentials)
@@ -124,8 +128,9 @@ export class ChangePassword {
     let rsp: any
     let rsperr: any
     try {
-      rsp = await got.delete(url)
+      rsp = await mpsRequest(input.clientId, (options) => got.delete(url, options))
     } catch (error) {
+      if (error instanceof ClientDisconnectedError) throw error
       rsperr = error
     }
     if (rsp === undefined && rsperr.response.statusCode !== 404) {

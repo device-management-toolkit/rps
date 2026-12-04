@@ -95,6 +95,20 @@ export const requireConnectedClient = (clientId: string): ClientObject => {
   return client
 }
 
+/** Abort MPS requests and retries, normalizing disconnect errors at one boundary. */
+export const mpsRequest = async <T>(
+  clientId: string | undefined,
+  request: (options: { signal?: AbortSignal }) => Promise<T>
+): Promise<T> => {
+  const options = clientId == null ? {} : { signal: requireConnectedClient(clientId).disconnectController.signal }
+  try {
+    return await request(options)
+  } catch (error) {
+    if (clientId != null) requireConnectedClient(clientId)
+    throw error
+  }
+}
+
 /** A disposable rejection shared by operations that wait for a client response. */
 export const rejectOnDisconnect = (clientId: string): { promise: Promise<never>; dispose: () => void } => {
   const signal = requireConnectedClient(clientId).disconnectController.signal
@@ -244,6 +258,7 @@ const invokeWsmanCallViaTLSTunnel = async <T>(context: any, message: string): Pr
       })
       invokeWsmanLogger.info(`TLS tunnel established`)
     } catch (err) {
+      requireConnectedClient(clientId) // a closed tunnel after a disconnect is not a TLS failure
       invokeWsmanLogger.error(`TLS tunnel connect failed: ${(err as Error).message}`)
       clientObj.tlsTunnelManager = undefined
       clientObj.tlsTunnelSessionId = undefined
@@ -512,16 +527,22 @@ const invokeEnterpriseAssistantCallInternal = async (context: any): Promise<Ente
 }
 
 const invokeEnterpriseAssistantCall = async (context: any): Promise<EnterpriseAssistantMessage> => {
+  const { clientId } = context
+  const signal = requireConnectedClient(clientId).disconnectController.signal
+  const disconnect = rejectOnDisconnect(clientId)
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([
       invokeEnterpriseAssistantCallInternal(context),
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => reject(new EA_TIMEOUT_ERROR()), Environment.Config.delay_timer * 1000)
-      })
+      }),
+      disconnect.promise
     ])
   } finally {
     clearTimeout(timer)
+    disconnect.dispose()
+    if (signal.aborted) delete promises[clientId]
   }
 }
 
