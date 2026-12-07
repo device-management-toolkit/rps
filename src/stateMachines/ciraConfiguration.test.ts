@@ -38,6 +38,9 @@ vi.mock('./common.js', async () => {
     processTLSTunnelResponse: vi.fn(),
     sendProgressToDevice: vi.fn(),
     recordComponentResult: actual.recordComponentResult,
+    requireConnectedClient: actual.requireConnectedClient,
+    mpsRequest: actual.mpsRequest,
+    ClientDisconnectedError: actual.ClientDisconnectedError,
     componentFailureResult: actual.componentFailureResult,
     failAt: actual.failAt,
     returnValueOf: actual.returnValueOf,
@@ -94,6 +97,7 @@ describe('CIRA Configuration State Machine', () => {
     vi.clearAllMocks()
     ciraStateMachineImpl = new CIRAConfiguration()
     devices[clientId] = {
+      disconnectController: new AbortController(),
       ClientId: clientId,
       unauthCount: 0,
       status: {

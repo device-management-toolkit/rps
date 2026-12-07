@@ -39,14 +39,15 @@ describe('Websocket Listener', () => {
     itshouldthrowerror = false
     Environment.Config = config
     clientid = 'abcd'
-    devices[clientid] = {} as any
+    devices[clientid] = { disconnectController: new AbortController() } as any
     const mockWebSocket: any = {
       on: vi.fn(),
       close: vi.fn()
     }
     devices[clientid].ClientSocket = mockWebSocket
     const stub = {
-      processData: vi.fn()
+      processData: vi.fn(),
+      stopClientOperations: vi.fn()
     } as any
     // const serverStub = {
     //   on: vi.fn<any>()
@@ -68,8 +69,12 @@ describe('Websocket Listener', () => {
     expect(ret).toEqual(false)
   })
 
-  it('Should remove client from devices on disconnect', () => {
+  it('Should stop the client operations, then remove the client from devices on disconnect', () => {
+    server.dataProcessor.stopClientOperations.mockImplementation(() => {
+      expect(devices[clientid]).toBeDefined() // still present while its operations are stopped
+    })
     server.onClientDisconnected(clientid)
+    expect(server.dataProcessor.stopClientOperations).toHaveBeenCalledWith(clientid)
     expect(devices[clientid]).toBeUndefined()
   })
 
@@ -137,6 +142,7 @@ describe('Websocket Listener', () => {
   it('Should send message if client is defined in devices list', () => {
     clientid = 'test'
     devices[clientid] = {
+      disconnectController: new AbortController(),
       ClientSocket: {
         send: vi.fn()
       }

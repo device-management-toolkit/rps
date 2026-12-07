@@ -56,9 +56,7 @@ describe('Proxy Configuration State Machine', () => {
       httpHandler: new HttpHandler(),
       ips: new IPS.Messages()
     }
-    devices[clientId] = {
-      status: { Network: 'Initial' }
-    } as any
+    devices[clientId] = { disconnectController: new AbortController(), status: { Network: 'Initial' } } as any
 
     currentStateIndex = 0
     config = {

@@ -8,6 +8,7 @@ import { type DigestChallenge } from '@device-management-toolkit/wsman-messages/
 import type Server from 'ws'
 import { type AMTConfiguration, type AMTDomain, type ProvisioningCertObj } from './index.js'
 import { type TLSTunnelManager } from '../TLSTunnelManager.js'
+import { type AnyActorRef } from 'xstate'
 
 export interface WebSocketConfig {
   WebSocketPort: number
@@ -201,6 +202,10 @@ export interface WsmanDiagnostics {
 }
 export interface ClientObject {
   ClientId: string
+  /** State machines running for this connection; stopped when the client disconnects. */
+  operationActors?: AnyActorRef[]
+  /** Aborted on disconnect, so waits for this client end early. */
+  disconnectController: AbortController
   action?: ClientAction
   uuid?: string
   hostname?: string

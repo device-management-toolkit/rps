@@ -29,6 +29,8 @@ vi.mock('./common.js', async () => {
   const { HttpResponseError, coalesceMessage, isDigestRealmValid } = actual
   return {
     invokeWsmanCall: invokeWsmanCallSpy,
+    mpsRequest: actual.mpsRequest,
+    ClientDisconnectedError: actual.ClientDisconnectedError,
     invokeEnterpriseAssistantCall: vi.fn(),
     processTLSTunnelResponse: vi.fn(),
     resolveStatusError: actual.resolveStatusError,
@@ -65,6 +67,7 @@ describe('Deactivation State Machine', () => {
       .mockImplementation(() => 'abcdef')
     responseMessageSpy = vi.spyOn(ClientResponseMsg, 'get').mockReturnValue({} as any)
     devices[clientId] = {
+      disconnectController: new AbortController(),
       unauthCount: 0,
       ClientId: clientId,
       ClientSocket: { send: vi.fn() } as any,

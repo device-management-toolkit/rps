@@ -1,3 +1,32 @@
+## [2.52.5](https://github.com/device-management-toolkit/rps/compare/v2.52.4...v2.52.5) (2026-12-04)
+
+
+### Bug Fixes
+
+* **state-machine:** cancel MPS requests and guard credential writes ([#3077](https://github.com/device-management-toolkit/rps/issues/3077)) ([75a849c](https://github.com/device-management-toolkit/rps/commit/75a849c52ba6d30904ec29ac58fd4cde50126a98)), closes [#3057](https://github.com/device-management-toolkit/rps/issues/3057) [#3057](https://github.com/device-management-toolkit/rps/issues/3057)
+* **state-machine:** cancel TLS and assistant waits on disconnect ([#3076](https://github.com/device-management-toolkit/rps/issues/3076)) ([d6fda0e](https://github.com/device-management-toolkit/rps/commit/d6fda0e363498950823979d8fb9d8052796e1c9a))
+
+## [2.52.4](https://github.com/device-management-toolkit/rps/compare/v2.52.3...v2.52.4) (2026-12-04)
+
+
+### Bug Fixes
+
+* **state-machine:** stop client actors and waits on disconnect ([#3065](https://github.com/device-management-toolkit/rps/issues/3065)) ([a1bd075](https://github.com/device-management-toolkit/rps/commit/a1bd0752d145d321637b2bc1727a075ccf86f37c)), closes [#3057](https://github.com/device-management-toolkit/rps/issues/3057) [#3057](https://github.com/device-management-toolkit/rps/issues/3057)
+
+## [2.52.3](https://github.com/device-management-toolkit/rps/compare/v2.52.2...v2.52.3) (2026-12-04)
+
+
+### Bug Fixes
+
+* **state-machine:** clear settled request timeouts ([#3075](https://github.com/device-management-toolkit/rps/issues/3075)) ([d459c9e](https://github.com/device-management-toolkit/rps/commit/d459c9e403425b32a7fa8c014e69e369b4ebaeeb))
+
+## [2.52.2](https://github.com/device-management-toolkit/rps/compare/v2.52.1...v2.52.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **activation:** bound final provisioning status persistence ([#3078](https://github.com/device-management-toolkit/rps/issues/3078)) ([4fc596b](https://github.com/device-management-toolkit/rps/commit/4fc596bd62fe1bb07bb1a9eade13031b6942938e))
+
 ## [2.52.1](https://github.com/device-management-toolkit/rps/compare/v2.52.0...v2.52.1) (2026-11-30)
 
 # [2.52.0](https://github.com/device-management-toolkit/rps/compare/v2.51.0...v2.52.0) (2026-11-30)

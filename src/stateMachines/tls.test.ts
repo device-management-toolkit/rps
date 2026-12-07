@@ -80,6 +80,7 @@ describe('TLS State Machine', () => {
   beforeEach(() => {
     currentStateIndex = 0
     devices[clientId] = {
+      disconnectController: new AbortController(),
       status: {},
       hostname: 'WinDev2211Eval',
       ClientData: { payload: { lmsInstalled: true } },

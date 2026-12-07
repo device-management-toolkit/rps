@@ -43,7 +43,11 @@ import {
   failureAfterErrorMachine,
   messageAfterErrorMachine,
   returnValueOf,
-  stepFailure
+  stepFailure,
+  ClientDisconnectedError,
+  mpsRequest,
+  requireConnectedClient,
+  sleepWhileConnected
 } from './common.js'
 import ClientResponseMsg from '../utils/ClientResponseMsg.js'
 import { Unconfiguration } from './unconfiguration.js'
@@ -213,11 +217,11 @@ export class Activation {
     const clientObj = devices[input.clientId]
     try {
       if (input.profile != null) {
-        const result = await got(
-          `${Environment.Config.mps_server}/api/v1/devices/${clientObj.uuid}?tenantId=${input.profile.tenantId}`,
-          {
+        const result = await mpsRequest(input.clientId, (options) =>
+          got(`${Environment.Config.mps_server}/api/v1/devices/${clientObj.uuid}?tenantId=${input.profile.tenantId}`, {
+            ...options,
             method: 'GET'
-          }
+          })
         )
 
         if (result?.body != null && result?.body !== '') {
@@ -238,6 +242,7 @@ export class Activation {
       return false // if we have a success repsonse, but no result -- it means the device belongs to another tenant --
       // prevent activation without unprovision first.
     } catch (err) {
+      if (err instanceof ClientDisconnectedError) throw err
       return true // no one has registered this device and can be activated
     }
   }
@@ -454,6 +459,7 @@ export class Activation {
       this.logger.info(`TLS tunnel established for device ${clientObj.uuid}`)
       return true
     } catch (err: unknown) {
+      requireConnectedClient(input.clientId) // a closed tunnel after a disconnect is not a TLS failure
       const errMsg = err instanceof globalThis.Error ? err.message : String(err)
       this.logger.error(`Failed to establish TLS tunnel for device ${clientObj.uuid}: ${errMsg}`)
       clientObj.tlsTunnelManager = undefined
@@ -732,6 +738,7 @@ export class Activation {
       return false
     }
 
+    requireConnectedClient(input.clientId) // the read above awaited; never write for a client that has gone
     await this.configurator.secretsManager.writeSecretWithObject(`devices/${clientObj.uuid}`, data, {
       hostname: clientObj.hostname
     })
@@ -786,10 +793,11 @@ export class Activation {
       if (input.friendlyName != null) {
         jsonData.friendlyName = input.friendlyName
       }
-      await got.post(url, { json: jsonData })
+      await mpsRequest(clientId, (options) => got.post(url, { ...options, json: jsonData }))
       clientObj.registeredInMPS = true // device now known to MPS (issue #2665)
       return true
     } catch (err) {
+      if (err instanceof ClientDisconnectedError) throw err
       MqttProvider.publishEvent('fail', ['Activator'], 'unable to register metadata with MPS', clientObj.uuid)
       this.logger.error('unable to register metadata with MPS', err)
     }
@@ -820,7 +828,12 @@ export class Activation {
       if (input.friendlyName != null) {
         jsonData.friendlyName = input.friendlyName
       }
-      await got.post(`${Environment.Config.mps_server}/api/v1/devices`, { json: jsonData })
+      // Independent of the RPC connection: rpc-go closes it after the terminal reply.
+      // Bound this best-effort final write; POST is not retried.
+      await got.post(`${Environment.Config.mps_server}/api/v1/devices`, {
+        timeout: { request: 10000 },
+        json: jsonData
+      })
       clientObj.registeredInMPS = true
     } catch (err) {
       this.logger.error('unable to persist provisioning status to MPS', err)
@@ -1485,6 +1498,7 @@ export class Activation {
       TLS_ISSUED_CERTIFICATE: clientObj.tls.issuedCertPEM
     }
 
+    requireConnectedClient(input.clientId) // the read above awaited; never write for a client that has gone
     await this.configurator.secretsManager.writeSecretWithObject(`devices/${clientObj.uuid}`, data, {
       hostname: clientObj.hostname
     })
@@ -1518,7 +1532,7 @@ export class Activation {
         this.logger.info(
           `Skipping port_switch for device ${clientObj.uuid}: already using TLS path; waiting ${delaySeconds}s for AMT TLS rollover`
         )
-        await new Promise((resolve) => setTimeout(resolve, delaySeconds * 1000))
+        await sleepWhileConnected(input.clientId, delaySeconds * 1000)
       }
 
       if (clientObj.connectionParams != null) {
@@ -1617,6 +1631,7 @@ export class Activation {
       this.logger.info(`TLS tunnel established for device ${clientObj.uuid} - switching to TLS mode`)
       return true
     } catch (err: unknown) {
+      requireConnectedClient(input.clientId) // a closed tunnel after a disconnect is not a TLS failure
       const errMsg = err instanceof globalThis.Error ? err.message : String(err)
       this.logger.error(`Failed to establish TLS tunnel for device ${clientObj.uuid}: ${errMsg}`)
       clientObj.tlsTunnelManager = undefined
