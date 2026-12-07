@@ -3493,7 +3493,7 @@ export class Activation {
         }
       },
       // Every route reaches PROVISIONED through here, after the replacement identity has been saved.
-      // Best effort: the cleanup records its own failures and never fails the activation.
+      // Best effort: the cleanup logs its own failures and never fails the activation.
       REMOVE_ABANDONED_TLS_OBJECTS: {
         entry: sendTo('abandoned-tls-cleanup', { type: 'REMOVE_ABANDONED_TLS' }),
         invoke: {

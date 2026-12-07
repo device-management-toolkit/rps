@@ -1,10 +1,13 @@
 /*********************************************************************
- * Copyright (c) Intel Corporation 2026
+ * Copyright (c) Intel Corporation 2024
  * SPDX-License-Identifier: Apache-2.0
  **********************************************************************/
 
 import { createPublicKey, X509Certificate } from 'node:crypto'
 import forge from 'node-forge'
+import Logger from '../Logger.js'
+
+const logger = new Logger('CertificateHelpers')
 
 /**
  * Shared helpers for certificate encoding and selecting abandoned TLS objects.
@@ -153,7 +156,12 @@ const referenceIds = (contexts: any): Set<string> => {
 export function findAbandonedTlsObjects(inventory: TlsInventory): { certificates: any[]; keys: any[] } {
   const none = { certificates: [], keys: [] }
   const { certificates, keys, tlsContexts, otherContexts, signingKey, persistedLeafPem } = inventory
-  if (!signingKey || !persistedLeafPem) return none
+  const skip = (reason: string): typeof none => {
+    logger.debug(`Abandoned TLS object selection skipped: ${reason}`)
+    return none
+  }
+  if (!signingKey) return skip('RPS signing key is missing')
+  if (!persistedLeafPem) return skip('saved TLS certificate is missing')
   try {
     // Ownership is proven by a signature from the key RPS holds, not by an issuer name or a cached CA.
     const signer = createPublicKey(forge.pki.publicKeyToPem(forge.pki.setRsaPublicKey(signingKey.n, signingKey.e)))
@@ -168,8 +176,9 @@ export function findAbandonedTlsObjects(inventory: TlsInventory): { certificates
     const active = parsed.find(
       ({ entry, x509 }) => x509.fingerprint256 === saved.fingerprint256 && tlsReferences.has(entry.InstanceID)
     )
-    if (!active || !keys.some((key) => keyId(key.DERKey) === publicKeyOf(active.x509))) {
-      return none
+    if (!active) return skip('saved TLS certificate is not installed and referenced by TLS')
+    if (!keys.some((key) => keyId(key.DERKey) === publicKeyOf(active.x509))) {
+      return skip('saved TLS certificate has no matching key')
     }
     const abandoned = parsed.filter(
       ({ entry, x509 }) =>
@@ -183,6 +192,7 @@ export function findAbandonedTlsObjects(inventory: TlsInventory): { certificates
         x509.keyUsage[0] === SERVER_AUTH &&
         x509.verify(signer)
     )
+    if (!abandoned.length) return skip('no unused RPS TLS certificates found')
     const abandonedKeyIds = new Set(abandoned.map(({ x509 }) => publicKeyOf(x509)))
     const keptKeyIds = new Set(parsed.filter((item) => !abandoned.includes(item)).map(({ x509 }) => publicKeyOf(x509)))
     return {
@@ -192,7 +202,7 @@ export function findAbandonedTlsObjects(inventory: TlsInventory): { certificates
         return abandonedKeyIds.has(id) && !keptKeyIds.has(id) && !isReferenced(key)
       })
     }
-  } catch {
-    return none
+  } catch (error) {
+    return skip(`inventory could not be verified: ${error instanceof Error ? error.message : 'unknown error'}`)
   }
 }

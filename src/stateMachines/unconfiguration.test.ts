@@ -9,6 +9,7 @@ import { CertManager } from '../certManager.js'
 import Logger from '../Logger.js'
 import { NodeForge } from '../NodeForge.js'
 import { devices } from '../devices.js'
+import { findAbandonedTlsObjects } from '../utils/certHelpers.js'
 import { Environment } from '../utils/Environment.js'
 import {
   type Unconfiguration as UnconfigurationType,
@@ -1673,10 +1674,13 @@ describe('readTlsInventory', () => {
   })
   const input = (): any => ({ clientId, amt: new AMT.Messages(), message: null })
   const className = (xml: string): string => /ResourceURI>[^<]*\/([^</]+)</.exec(xml)?.[1] ?? ''
+  let requestedClasses: string[] = []
   const serve = (pages: Record<string, any[]>): void => {
+    requestedClasses = []
     const served: Record<string, number> = {}
     invokeWsmanCallSpy.mockImplementation(async (context: any) => {
       const name = className(context.xmlMessage)
+      requestedClasses.push(name)
       if (context.xmlMessage.includes('/Enumerate')) {
         return { Envelope: { Body: { EnumerateResponse: { EnumerationContext: 'ctx' } } } }
       }
@@ -1687,12 +1691,46 @@ describe('readTlsInventory', () => {
 
   const nodeForge = new NodeForge()
   const signingKey = new CertManager(new Logger('test'), nodeForge).createCertificate({ CN: 'MPSRoot' }).key
+  const manager = new CertManager(new Logger('test'), nodeForge)
+  const identity = (handle: number): { certificate: any; key: any } => {
+    const DERKey = generateKeyPairSync('rsa', { modulusLength: 2048 })
+      .publicKey.export({ type: 'spki', format: 'der' })
+      .toString('base64')
+    const { pem } = manager.amtCertSignWithCAKey(DERKey, signingKey, { CN: 'AMT-device' }, { CN: 'MPSRoot' }, {
+      name: 'extKeyUsage',
+      serverAuth: true,
+      clientAuth: false
+    } as any)
+    return {
+      certificate: {
+        InstanceID: `Cert ${handle}`,
+        X509Certificate: pem,
+        TrustedRootCertficate: false,
+        ReadOnlyCertificate: false
+      },
+      key: { InstanceID: `Key ${handle}`, DERKey }
+    }
+  }
+  const active = identity(0)
+  const abandoned = identity(1)
+  const reference = (id: string): any => ({
+    ElementInContext: { Selector: { _: id, $: { Name: 'InstanceID' } } },
+    ElementProvidingContext: { Selector: { _: 'endpoint', $: { Name: 'InstanceID' } } }
+  })
+  const candidatePages = (): Record<string, any[]> => ({
+    AMT_PublicKeyCertificate: [
+      page({ AMT_PublicKeyCertificate: [active.certificate, abandoned.certificate] }, { EndOfSequence: '' })
+    ],
+    AMT_PublicPrivateKeyPair: [page({ AMT_PublicPrivateKeyPair: [active.key, abandoned.key] }, { EndOfSequence: '' })],
+    AMT_TLSCredentialContext: [page({ AMT_TLSCredentialContext: reference('Cert 0') }, { EndOfSequence: '' })]
+  })
   const secrets: Record<string, unknown> = {
     MPSCerts: { root_key: nodeForge.privateKeyToPem(signingKey) }
   }
   const getSecretAtPath = vi.fn(
     async (path: string) =>
-      secrets[path] ?? (path.startsWith('devices/') ? { TLS_ISSUED_CERTIFICATE: 'saved-leaf' } : null)
+      secrets[path] ??
+      (path.startsWith('devices/') ? { TLS_ISSUED_CERTIFICATE: active.certificate.X509Certificate } : null)
   )
   const unconfiguration = new Unconfiguration()
   const readyConfigurator: any = { ready: Promise.resolve(), secretsManager: { getSecretAtPath } }
@@ -1707,24 +1745,48 @@ describe('readTlsInventory', () => {
     invokeWsmanCallSpy.mockReset().mockResolvedValue({})
   })
 
-  it('combines every page of certificates, keys and each kind of association', async () => {
+  it('combines every page and preserves an abandoned-looking certificate used by wired 802.1X', async () => {
     serve({
+      ...candidatePages(),
       AMT_PublicKeyCertificate: [
-        page({ AMT_PublicKeyCertificate: [{ InstanceID: 'Cert 0' }] }, { EnumerationContext: 'more' }),
-        page({ AMT_PublicKeyCertificate: { InstanceID: 'Cert 1' } }, { EndOfSequence: '' })
+        page({ AMT_PublicKeyCertificate: [active.certificate] }, { EnumerationContext: 'more' }),
+        page({ AMT_PublicKeyCertificate: abandoned.certificate }, { EndOfSequence: '' })
       ],
-      AMT_TLSCredentialContext: [page({ AMT_TLSCredentialContext: { id: 'tls' } }, { EndOfSequence: '' })],
-      AMT_RemoteAccessCredentialContext: [
-        page({ AMT_RemoteAccessCredentialContext: { id: 'remote' } }, { EndOfSequence: '' })
-      ],
-      CIM_CredentialContext: [page({ CIM_CredentialContext: { id: 'wifi' } }, { EndOfSequence: '' })]
+      IPS_8021xCredentialContext: [page({ IPS_8021xCredentialContext: reference('Cert 1') }, { EndOfSequence: '' })]
     })
     const inventory = await unconfiguration.readTlsInventory({ input: input() })
-    expect(inventory.certificates).toEqual([{ InstanceID: 'Cert 0' }, { InstanceID: 'Cert 1' }])
-    expect(inventory.tlsContexts).toEqual([{ id: 'tls' }])
-    expect(inventory.otherContexts).toEqual([{ id: 'wifi' }, { id: 'remote' }])
-    expect(inventory.persistedLeafPem).toBe('saved-leaf')
+    expect(inventory.certificates).toEqual([active.certificate, abandoned.certificate])
+    expect(inventory.otherContexts).toEqual([reference('Cert 1')])
+    expect(findAbandonedTlsObjects(inventory)).toEqual({ certificates: [], keys: [] })
     expect(getSecretAtPath).toHaveBeenCalledWith('devices/uuid-1')
+  })
+
+  it('reads all four non-TLS association classes only when there is a candidate', async () => {
+    serve(candidatePages())
+    await unconfiguration.readTlsInventory({ input: input() })
+    expect(requestedClasses).toHaveLength(14)
+    expect(requestedClasses).toEqual(
+      expect.arrayContaining([
+        'AMT_8021xCredentialContext',
+        'IPS_8021xCredentialContext',
+        'CIM_CredentialContext',
+        'AMT_RemoteAccessCredentialContext'
+      ])
+    )
+  })
+
+  it('skips non-TLS associations when no certificate is a candidate', async () => {
+    serve({})
+    await unconfiguration.readTlsInventory({ input: input() })
+    expect(invokeWsmanCallSpy).toHaveBeenCalledTimes(6)
+  })
+
+  it('does not read AMT or the root secret without a saved certificate', async () => {
+    getSecretAtPath.mockImplementationOnce(async () => null as any)
+    getSecretAtPath.mockClear()
+    await unconfiguration.readTlsInventory({ input: input() })
+    expect(getSecretAtPath).toHaveBeenCalledTimes(1)
+    expect(invokeWsmanCallSpy).not.toHaveBeenCalled()
   })
 
   it('loads the signing key from Vault, whichever provisioning route ran', async () => {
@@ -1740,11 +1802,12 @@ describe('readTlsInventory', () => {
     getSecretAtPath.mockImplementationOnce(async () => null as any)
     serve({})
     expect((await unconfiguration.readTlsInventory({ input: input() })).signingKey).toBeUndefined()
+    expect(invokeWsmanCallSpy).not.toHaveBeenCalled()
   })
 
   it('waits for the Configurator to finish initializing before reading the saved leaf', async () => {
     const late: any = {}
-    // Initialization finishes on a later timer, after the mocked WS-Man reads have all completed.
+    // No Vault or AMT read can start before initialization finishes.
     late.ready = new Promise<void>((resolve) =>
       setTimeout(() => {
         late.secretsManager = { getSecretAtPath }
@@ -1753,7 +1816,9 @@ describe('readTlsInventory', () => {
     )
     unconfiguration.configurator = late
     serve({})
-    expect((await unconfiguration.readTlsInventory({ input: input() })).persistedLeafPem).toBe('saved-leaf')
+    expect((await unconfiguration.readTlsInventory({ input: input() })).persistedLeafPem).toBe(
+      active.certificate.X509Certificate
+    )
   })
 
   it('fails the read when the Configurator could not initialize', async () => {

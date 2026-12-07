@@ -4611,6 +4611,29 @@ describe('Removing abandoned TLS objects as the last step of activation', () => 
     return { order, value: snapshot.value }
   }
 
+  it('completes activation through the real cleanup machine after sending its cleanup event', async () => {
+    const id = 'real-abandoned-tls-cleanup'
+    devices[id] = { uuid: id, tlsEnforced: true, status: {} } as any
+    const activation = new Activation()
+    const readSecret = vi.fn(async () => null)
+    activation.unconfiguration.configurator = {
+      ready: Promise.resolve(),
+      secretsManager: { getSecretAtPath: readSecret }
+    } as any
+    try {
+      const snapshot = await runMachineSegment(
+        activation.machine,
+        'REMOVE_ABANDONED_TLS_OBJECTS',
+        { clientId: id, amt: new AMT.Messages(), httpHandler: new HttpHandler() },
+        ['PROVISIONED', 'FAILED']
+      )
+      expect(snapshot.value).toBe('PROVISIONED')
+      expect(readSecret).toHaveBeenCalledWith(`devices/${id}`)
+    } finally {
+      delete devices[id]
+    }
+  })
+
   it('cleans up after the replacement identity is saved on the post-provisioning route', async () => {
     expect(await run()).toEqual({ order: ['save certificate', 'cleanup'], value: 'PROVISIONED' })
   })

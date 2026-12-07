@@ -7,7 +7,7 @@ import { generateKeyPairSync } from 'node:crypto'
 import forge from 'node-forge'
 import { AMT } from '@device-management-toolkit/wsman-messages'
 import { HttpHandler } from '../HttpHandler.js'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { CertManager } from '../certManager.js'
 import Logger from '../Logger.js'
 import { NodeForge } from '../NodeForge.js'
@@ -87,6 +87,42 @@ describe('findAbandonedTlsObjects', () => {
     persistedLeafPem: activeEntry.X509Certificate
   }
   const nothing = { certificates: [], keys: [] }
+
+  it.each([
+    [
+      'signing key',
+      { signingKey: undefined },
+      'RPS signing key is missing'
+    ],
+    [
+      'saved leaf',
+      { persistedLeafPem: undefined },
+      'saved TLS certificate is missing'
+    ],
+    [
+      'active association',
+      { tlsContexts: [] },
+      'saved TLS certificate is not installed and referenced by TLS'
+    ],
+    [
+      'active key',
+      { keys: [] },
+      'saved TLS certificate has no matching key'
+    ],
+    [
+      'invalid certificate',
+      { certificates: [{ X509Certificate: 'invalid' }] },
+      'inventory could not be verified'
+    ]
+  ])('logs why selection stops for %s', (_name, changes, reason) => {
+    const debug = vi.spyOn(Logger.prototype, 'debug')
+    try {
+      expect(findAbandonedTlsObjects({ ...base, ...changes })).toEqual(nothing)
+      expect(debug).toHaveBeenCalledWith(expect.stringContaining(reason))
+    } finally {
+      debug.mockRestore()
+    }
+  })
 
   it('selects an unreferenced leaf signed by the RPS signing key and its key pair', () => {
     const result = findAbandonedTlsObjects(base)
@@ -173,11 +209,13 @@ describe('findAbandonedTlsObjects', () => {
   it('keeps certificates RPS would not issue for TLS', () => {
     const notAmt = certEntry(1, leaf(orphan.DERKey, { cn: 'someone-else' }))
     const clientAuth = certEntry(1, leaf(orphan.DERKey, { extraUsage: { clientAuth: true } }))
+    const clientAuthOnly = certEntry(1, leaf(orphan.DERKey, { extraUsage: { serverAuth: false, clientAuth: true } }))
     const extraUsage = certEntry(1, leaf(orphan.DERKey, { extraUsage: { codeSigning: true } }))
     const ca = certEntry(1, caCertificate(orphan.DERKey))
     for (const entry of [
       notAmt,
       clientAuth,
+      clientAuthOnly,
       extraUsage,
       ca
     ]) {

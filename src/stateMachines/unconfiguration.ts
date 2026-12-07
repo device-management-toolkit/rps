@@ -479,33 +479,46 @@ export class Unconfiguration {
   // Everything needed to tell abandoned objects from used ones. TLS contexts are kept apart from the other
   // associations because only a TLS context shows that the saved identity is actually in use.
   readTlsInventory = async ({ input }): Promise<any> => {
+    // Read Vault before touching AMT; without ownership material there is nothing safe to remove.
+    await this.configurator.ready
+    const saved = (await this.configurator.secretsManager.getSecretAtPath(
+      `devices/${devices[input.clientId].uuid}`
+    )) as DeviceCredentials | null
+    const inventory = {
+      tlsContexts: [] as any[],
+      otherContexts: [] as any[],
+      certificates: [] as any[],
+      keys: [] as any[],
+      persistedLeafPem: saved?.TLS_ISSUED_CERTIFICATE,
+      signingKey: undefined as any
+    }
+    if (!inventory.persistedLeafPem) {
+      this.logger.debug('Abandoned TLS cleanup skipped: saved TLS certificate is missing')
+      return inventory
+    }
+    const mpsCerts = (await this.configurator.secretsManager.getSecretAtPath('MPSCerts')) as any
+    if (!mpsCerts?.root_key) {
+      this.logger.debug('Abandoned TLS cleanup skipped: RPS signing key is missing')
+      return inventory
+    }
+    inventory.signingKey = this.nodeForge.privateKeyFromPem(mpsCerts.root_key)
+    inventory.tlsContexts = await readAll(input, input.amt.TLSCredentialContext)
+    inventory.certificates = await readAll(input, input.amt.PublicKeyCertificate)
+    inventory.keys = await readAll(input, input.amt.PublicPrivateKeyPair)
+    // This preliminary selection authorizes no deletion. Resolve all other associations only if needed;
+    // the state machine selects again with the complete inventory before deleting anything.
+    if (!findAbandonedTlsObjects(inventory).certificates.length) return inventory
     const remoteAccess = new Base(new WSManMessageCreator('http://intel.com/wbem/wscim/1/amt-schema/1/'))
     remoteAccess.className = 'AMT_RemoteAccessCredentialContext' as AMT.Classes
-    const otherContexts: any[] = []
     for (const association of [
       input.amt.IEEE8021xCredentialContext,
       new IPS.Messages().IEEE8021xCredentialContext,
       new CIM.Messages().CredentialContext,
       remoteAccess
     ]) {
-      otherContexts.push(...(await readAll(input, association)))
+      inventory.otherContexts.push(...(await readAll(input, association)))
     }
-    // secretsManager is assigned asynchronously; waiting also surfaces an initialization failure as a read error.
-    await this.configurator.ready
-    const saved = (await this.configurator.secretsManager.getSecretAtPath(
-      `devices/${devices[input.clientId].uuid}`
-    )) as DeviceCredentials | null
-    // The key RPS signs TLS leaves with, read from the same Vault secret fetchMPSRootKey uses so that
-    // cleanup does not depend on which provisioning route ran or on in-memory state.
-    const mpsCerts = (await this.configurator.secretsManager.getSecretAtPath('MPSCerts')) as any
-    return {
-      tlsContexts: await readAll(input, input.amt.TLSCredentialContext),
-      otherContexts,
-      certificates: await readAll(input, input.amt.PublicKeyCertificate),
-      keys: await readAll(input, input.amt.PublicPrivateKeyPair),
-      persistedLeafPem: saved?.TLS_ISSUED_CERTIFICATE,
-      signingKey: mpsCerts?.root_key ? this.nodeForge.privateKeyFromPem(mpsCerts.root_key) : undefined
-    }
+    return inventory
   }
 
   deletePublicPrivateKeyPair = async ({ input }): Promise<any> => {
