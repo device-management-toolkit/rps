@@ -1,3 +1,10 @@
+## [2.52.6](https://github.com/device-management-toolkit/rps/compare/v2.52.5...v2.52.6) (2026-12-09)
+
+
+### Bug Fixes
+
+* **state-machine:** remove abandoned TLS certificates and key pairs ([#3046](https://github.com/device-management-toolkit/rps/issues/3046)) ([45d4b42](https://github.com/device-management-toolkit/rps/commit/45d4b424e82c3669cc9523232a70cf55c1b4d853)), closes [#3045](https://github.com/device-management-toolkit/rps/issues/3045)
+
 ## [2.52.5](https://github.com/device-management-toolkit/rps/compare/v2.52.4...v2.52.5) (2026-12-04)
 
 
