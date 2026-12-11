@@ -387,6 +387,23 @@ describe('Unconfiguration State Machine', () => {
       service.send({ type: 'REMOVECONFIG', clientId })
     }))
 
+  it('continues past ENUMERATE_HTTP_PROXY_ACCESS_POINT when AMT answers HTTP 400', async () => {
+    configuration.actors!.enumerateHTTPProxyAccessPoint = fromPromise(
+      async ({ input }) => await Promise.reject({ statusCode: 400, statusMessage: 'Bad Request' })
+    )
+    configuration.guards!.isExpectedBadRequest = ({ event }: any) => event.error?.statusCode === 400
+    const visited: string[] = []
+    const service = createActor(unconfiguration.machine.provide(configuration), { input: unconfigContext })
+    service.subscribe((state) => visited.push(state.value as string))
+    service.start()
+    service.send({ type: 'REMOVECONFIG', clientId, output: null })
+    const snapshot = await waitFor(service, (s) => s.status === 'done')
+    expect(snapshot.value).toBe('SUCCESS')
+    expect(visited).toContain('REMOVE_REMOTE_ACCESS_POLICY_RULE_USER_INITIATED')
+    expect(visited).not.toContain('PULL_HTTP_PROXY_ACCESS_POINT')
+    expect(snapshot.context.failure).toBeUndefined()
+  })
+
   it('should eventually reach FAILURE after PULL_HTTP_PROXY_ACCESS_POINT', () =>
     new Promise<void>((resolve, reject) => {
       configuration.actors!.pullHTTPProxyAccessPoint = fromPromise(
@@ -1083,6 +1100,30 @@ describe('Unconfiguration State Machine', () => {
   it('should delete Remote Access Service', async () => {
     await unconfiguration.deleteRemoteAccessService({ input: unconfigContext })
     expect(invokeWsmanCallSpy).toHaveBeenCalled()
+  })
+  it('deletes every MPS entry when AMT holds more than one', async () => {
+    invokeWsmanCallSpy.mockClear()
+    unconfigContext.message = {
+      Envelope: {
+        Body: {
+          PullResponse: {
+            Items: {
+              AMT_ManagementPresenceRemoteSAP: [
+                { Name: 'Intel(r) AMT:Management Presence Server 0' },
+                { Name: 'Intel(r) AMT:Management Presence Server 1' }
+              ]
+            }
+          }
+        }
+      }
+    }
+    const deleteSpy = vi.spyOn(unconfigContext.amt!.ManagementPresenceRemoteSAP, 'Delete')
+    await unconfiguration.deleteRemoteAccessService({ input: unconfigContext })
+    expect(deleteSpy.mock.calls.map(([selector]: any) => selector.value)).toEqual([
+      'Intel(r) AMT:Management Presence Server 0',
+      'Intel(r) AMT:Management Presence Server 1'
+    ])
+    expect(invokeWsmanCallSpy).toHaveBeenCalledTimes(2)
   })
   it('should fail delete Remote Access Service', async () => {
     unconfigContext.amt = undefined
