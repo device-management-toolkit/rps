@@ -1,3 +1,10 @@
+## [2.52.7](https://github.com/device-management-toolkit/rps/compare/v2.52.6...v2.52.7) (2026-12-11)
+
+
+### Bug Fixes
+
+* **activation:** fail activation when device secret write fails ([c6d3532](https://github.com/device-management-toolkit/rps/commit/c6d35326c0511768905f1ed29d54ab4dcf33f7eb)), closes [#2946](https://github.com/device-management-toolkit/rps/issues/2946)
+
 ## [2.52.6](https://github.com/device-management-toolkit/rps/compare/v2.52.5...v2.52.6) (2026-12-09)
 
 
