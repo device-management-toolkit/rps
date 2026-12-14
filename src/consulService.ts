@@ -10,7 +10,7 @@ import type { IServiceManager } from './interfaces/IServiceManager.js'
 import { Environment } from './utils/Environment.js'
 
 export class ConsulService implements IServiceManager {
-  gotClient: Got
+  gotClient: Pick<Got, 'get' | 'put'>
   log = new Logger('ConsulService')
   constructor(host: string, port: number) {
     this.gotClient = got.extend({
