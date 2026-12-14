@@ -10,6 +10,9 @@ export interface DeviceCredentials {
   MPS_PASSWORD?: string // only required for CIRA
   MEBX_PASSWORD?: string | null
   TLS_ISSUED_CERTIFICATE?: string
+  // Set on the device but not yet confirmed; kept until promoted so a lost answer can't lose it (#2990)
+  PENDING_AMT_PASSWORD?: string | null
+  PENDING_MEBX_PASSWORD?: string | null
   version?: string
 }
 

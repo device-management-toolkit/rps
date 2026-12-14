@@ -256,9 +256,10 @@ export class Validator implements IValidator {
   async verifyDevicePassword(payload: Payload, clientId: string): Promise<void> {
     try {
       const clientObj = devices[clientId]
-      const amtDevice = (await this.configurator.secretsManager.getSecretAtPath(
+      const stored = (await this.configurator.secretsManager.getSecretAtPath(
         `devices/${payload.uuid}`
-      )) as DeviceCredentials
+      )) as DeviceCredentials | null
+      const amtDevice = await this.acceptPendingPassword(payload.uuid, stored, payload.password)
 
       if (amtDevice?.AMT_PASSWORD && payload.password && payload.password === amtDevice.AMT_PASSWORD) {
         this.logger.debug(`AMT password matches stored version for Device ${payload.uuid}`)
@@ -278,6 +279,32 @@ export class Validator implements IValidator {
         throw new Error('AMT device secret provider exception', { cause: error })
       }
     }
+  }
+
+  // A password change whose answer was lost leaves the new password in PENDING_AMT_PASSWORD (#2990).
+  // A device that connects with it has that password, so it is promoted to AMT_PASSWORD.
+  private async acceptPendingPassword(
+    uuid: string,
+    stored: DeviceCredentials | null,
+    password: string | undefined
+  ): Promise<DeviceCredentials | null> {
+    const pending = stored?.PENDING_AMT_PASSWORD
+    if (stored == null || pending == null || password !== pending || stored.AMT_PASSWORD === pending) {
+      return stored
+    }
+    const { version: _version, PENDING_AMT_PASSWORD: _pending, ...rest } = stored
+    const promoted: DeviceCredentials = { ...rest, AMT_PASSWORD: pending }
+    try {
+      const written = await this.configurator.secretsManager.writeSecretWithObject(`devices/${uuid}`, promoted)
+      if (written == null) {
+        this.logger.warn(`Failed to promote the pending AMT password for Device ${uuid}`)
+      } else {
+        this.logger.info(`Promoted the pending AMT password for Device ${uuid}`)
+      }
+    } catch (error) {
+      this.logger.warn(`Failed to promote the pending AMT password for Device ${uuid}: ${String(error)}`)
+    }
+    return promoted
   }
 
   verifyPayload(msg: ClientMsg, clientId: string): Payload {
@@ -407,7 +434,11 @@ export class Validator implements IValidator {
     const clientObj = devices[clientId]
     let amtDevice: DeviceCredentials | null = null
     try {
-      amtDevice = await this.getDeviceCredentials(msg)
+      amtDevice = await this.acceptPendingPassword(
+        msg.payload.uuid,
+        await this.getDeviceCredentials(msg),
+        msg.payload.password
+      )
     } catch (error) {
       this.logger.error(`AMT device DOES NOT exists ${msg.payload.uuid}`)
     }

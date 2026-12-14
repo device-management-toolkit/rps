@@ -23,8 +23,15 @@ import got from 'got'
 import { runMachineSegment } from '../test/helper/xstate.js'
 
 import { vi, type MockInstance } from 'vitest'
-import { HttpResponseError, coalesceMessage, isDigestRealmValid } from './common.js'
 import {
+  ClientDisconnectedError,
+  HttpResponseError,
+  coalesceMessage,
+  isDigestRealmValid,
+  returnValueOf
+} from './common.js'
+import {
+  DeviceSecretWriteError,
   type ActivationEvent,
   type ActivationContext as ActivationContextType,
   type Activation as ActivationType
@@ -294,7 +301,7 @@ describe('Activation State Machine', () => {
               }
             })
         ),
-        changeAmtPassword: fromPromise(
+        changeAMTPassword: fromPromise(
           async ({ input }) =>
             await Promise.resolve({
               Envelope: {
@@ -620,6 +627,169 @@ describe('Activation State Machine', () => {
       devices[context.clientId].mebxPassword = null
       const result = await activation.setMEBxPassword({ input: context })
       expect(result).toBe(null)
+    })
+  })
+
+  describe('store the AMT password before a later failure can lose it', () => {
+    let writeSpy: MockInstance
+    beforeEach(async () => {
+      await activation.configurator.ready
+      const clientObj = devices[clientId]
+      clientObj.uuid = 'test-uuid'
+      clientObj.hostname = 'host1'
+      clientObj.amtPassword = 'newAMTpw'
+      clientObj.mebxPassword = 'newMEBXpw'
+      vi.spyOn(activation.configurator.secretsManager, 'getSecretAtPath').mockResolvedValue({
+        AMT_PASSWORD: 'oldAMTpw',
+        MEBX_PASSWORD: 'oldMEBXpw',
+        TLS_ISSUED_CERTIFICATE: 'cert',
+        version: '3'
+      } as any)
+      writeSpy = vi.spyOn(activation.configurator.secretsManager, 'writeSecretWithObject').mockResolvedValue({})
+    })
+    const expectedWrite = (): void => {
+      expect(writeSpy).toHaveBeenCalledWith(
+        'devices/test-uuid',
+        { AMT_PASSWORD: 'newAMTpw', MEBX_PASSWORD: 'oldMEBXpw', TLS_ISSUED_CERTIFICATE: 'cert' },
+        { hostname: 'host1' }
+      )
+      expect(writeSpy.mock.invocationCallOrder[0]).toBeLessThan(invokeWsmanCallSpy.mock.invocationCallOrder.at(-1)!)
+    }
+
+    it('should store the AMT password before Setup sends it to the device', async () => {
+      invokeWsmanCallSpy.mockClear()
+      await activation.sendClientSetup({ input: context })
+      expectedWrite()
+    })
+    it('should store the AMT password before AdminSetup sends it to the device', async () => {
+      invokeWsmanCallSpy.mockClear()
+      vi.spyOn(activation, 'createSignedString').mockImplementation((id: string): boolean => {
+        devices[id].signature = 'abcdefgh'
+        return true
+      })
+      devices[clientId].nonce = PasswordHelper.generateNonce()
+      context.certChainPfx = { hashAlgorithm: 'sha256' } as any
+      await activation.sendAdminSetup({ input: context })
+      expectedWrite()
+    })
+    it('should not touch the device when the AMT password cannot be stored', async () => {
+      invokeWsmanCallSpy.mockClear()
+      writeSpy.mockResolvedValue(null)
+      await expect(activation.sendClientSetup({ input: context })).rejects.toBeInstanceOf(DeviceSecretWriteError)
+      await expect(activation.setMEBxPassword({ input: context })).rejects.toBeInstanceOf(DeviceSecretWriteError)
+      expect(invokeWsmanCallSpy).not.toHaveBeenCalled()
+    })
+    it('should not write or report a store failure when the client disconnects during the read', async () => {
+      invokeWsmanCallSpy.mockClear()
+      vi.spyOn(activation.configurator.secretsManager, 'getSecretAtPath').mockImplementationOnce(async () => {
+        devices[clientId].disconnectController.abort()
+        return null
+      })
+      await expect(activation.sendClientSetup({ input: context })).rejects.toBeInstanceOf(ClientDisconnectedError)
+      expect(writeSpy).not.toHaveBeenCalled()
+      expect(invokeWsmanCallSpy).not.toHaveBeenCalled()
+    })
+    it('should not store the password before Setup when the device is already activated', async () => {
+      invokeWsmanCallSpy.mockClear()
+      context.isActivated = true
+      await activation.sendClientSetup({ input: context })
+      expect(writeSpy).not.toHaveBeenCalled()
+      expect(invokeWsmanCallSpy).toHaveBeenCalled()
+    })
+    it.each([
+      'SETUP',
+      'ADMIN_SETUP',
+      'CHANGE_AMT_PASSWORD',
+      'SET_MEBX_PASSWORD'
+    ])('should go to SAVE_DEVICE_TO_SECRET_PROVIDER_FAILURE when %s cannot store the password', (state) => {
+      const onError = (activation.machine.config.states as any)[state].invoke.onError
+      const first = Array.isArray(onError) ? onError[0] : onError
+      expect(first.target).toBe('SAVE_DEVICE_TO_SECRET_PROVIDER_FAILURE')
+      expect(first.guard({ context, event: { error: new DeviceSecretWriteError('x') } })).toBe(true)
+      expect(first.guard({ context, event: { error: new Error('wsman') } })).toBe(false)
+    })
+  })
+
+  describe('two-phase write when a stored password is replaced', () => {
+    let store: Record<string, any>
+    let writes: Record<string, any>[]
+    let writeSpy: MockInstance
+    const aclResponse = (returnValue: number): any => ({
+      Envelope: { Header: {}, Body: { SetAdminAclEntryEx_OUTPUT: { ReturnValue: returnValue } } }
+    })
+    beforeEach(async () => {
+      await activation.configurator.ready
+      const clientObj = devices[clientId]
+      clientObj.uuid = 'test-uuid'
+      clientObj.hostname = 'host1'
+      clientObj.amtPassword = 'newAMTpw'
+      clientObj.mebxPassword = 'newMEBXpw'
+      store = { AMT_PASSWORD: 'oldAMTpw', MEBX_PASSWORD: 'oldMEBXpw', TLS_ISSUED_CERTIFICATE: 'cert' }
+      writes = []
+      vi.spyOn(activation.configurator.secretsManager, 'getSecretAtPath').mockImplementation(
+        async () => ({ ...store, version: '3' }) as any
+      )
+      writeSpy = vi
+        .spyOn(activation.configurator.secretsManager, 'writeSecretWithObject')
+        .mockImplementation(async (_path: string, data: any) => {
+          writes.push(data)
+          store = { ...data }
+          return {}
+        })
+      invokeWsmanCallSpy.mockClear()
+    })
+
+    it('should store the new AMT password as pending before changing it on the device', async () => {
+      invokeWsmanCallSpy.mockResolvedValueOnce(aclResponse(0))
+      await activation.changeAMTPassword({ input: context })
+      expect(writes[0]).toEqual({
+        AMT_PASSWORD: 'oldAMTpw',
+        PENDING_AMT_PASSWORD: 'newAMTpw',
+        MEBX_PASSWORD: 'oldMEBXpw',
+        TLS_ISSUED_CERTIFICATE: 'cert'
+      })
+      expect(writeSpy.mock.invocationCallOrder[0]).toBeLessThan(invokeWsmanCallSpy.mock.invocationCallOrder[0])
+    })
+    it('should promote the pending AMT password once the device accepts it', async () => {
+      invokeWsmanCallSpy.mockResolvedValueOnce(aclResponse(0))
+      await activation.changeAMTPassword({ input: context })
+      expect(store).toEqual({ AMT_PASSWORD: 'newAMTpw', MEBX_PASSWORD: 'oldMEBXpw', TLS_ISSUED_CERTIFICATE: 'cert' })
+    })
+    it('should keep the stored AMT password and drop the pending one when the device rejects the change', async () => {
+      invokeWsmanCallSpy.mockResolvedValueOnce(aclResponse(1))
+      const response = await activation.changeAMTPassword({ input: context })
+      expect(returnValueOf(response, 'SetAdminAclEntryEx')).toBe(1)
+      expect(store).toEqual({ AMT_PASSWORD: 'oldAMTpw', MEBX_PASSWORD: 'oldMEBXpw', TLS_ISSUED_CERTIFICATE: 'cert' })
+    })
+    it('should keep the pending AMT password when the change gets no answer', async () => {
+      invokeWsmanCallSpy.mockRejectedValueOnce(new GATEWAY_TIMEOUT_ERROR())
+      await expect(activation.changeAMTPassword({ input: context })).rejects.toBeInstanceOf(GATEWAY_TIMEOUT_ERROR)
+      expect(store.AMT_PASSWORD).toBe('oldAMTpw')
+      expect(store.PENDING_AMT_PASSWORD).toBe('newAMTpw')
+    })
+    it('should not change the password on the device when the pending password cannot be stored', async () => {
+      writeSpy.mockResolvedValue(null)
+      await expect(activation.changeAMTPassword({ input: context })).rejects.toBeInstanceOf(DeviceSecretWriteError)
+      expect(invokeWsmanCallSpy).not.toHaveBeenCalled()
+    })
+    it('should store the new MEBx password as pending before setting it, leaving the stored passwords alone', async () => {
+      invokeWsmanCallSpy.mockResolvedValueOnce({})
+      await activation.setMEBxPassword({ input: context })
+      expect(writes).toEqual([
+        {
+          AMT_PASSWORD: 'oldAMTpw',
+          MEBX_PASSWORD: 'oldMEBXpw',
+          PENDING_MEBX_PASSWORD: 'newMEBXpw',
+          TLS_ISSUED_CERTIFICATE: 'cert'
+        }
+      ])
+      expect(writeSpy.mock.invocationCallOrder[0]).toBeLessThan(invokeWsmanCallSpy.mock.invocationCallOrder[0])
+    })
+    it('should clear the pending passwords in the final save', async () => {
+      store = { ...store, PENDING_AMT_PASSWORD: 'x', PENDING_MEBX_PASSWORD: 'y' }
+      context.profile = { ...context.profile, activation: ClientAction.ADMINCTLMODE }
+      await activation.saveDeviceInfoToSecretProvider({ input: context })
+      expect(store).toEqual({ AMT_PASSWORD: 'newAMTpw', MEBX_PASSWORD: 'newMEBXpw', TLS_ISSUED_CERTIFICATE: 'cert' })
     })
   })
 

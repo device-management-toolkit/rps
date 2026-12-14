@@ -174,6 +174,9 @@ export function afterActivationCheck<T extends object>(build: (args: any) => T):
   }
 }
 
+// Thrown when the AMT password can't be stored before it could be lost (#2990)
+export class DeviceSecretWriteError extends globalThis.Error {}
+
 export class Activation {
   nodeForge: NodeForge
   certManager: CertManager
@@ -519,6 +522,46 @@ export class Activation {
     )
   }
 
+  // Rewrites the stored device entry through update(), keeping the fields it doesn't change. Throws
+  // DeviceSecretWriteError when the write fails so the caller can stop before the device is touched.
+  private updateStoredCredentials = async (
+    clientId: string,
+    update: (stored: DeviceCredentials) => DeviceCredentials
+  ): Promise<void> => {
+    const clientObj = devices[clientId]
+    const path = `devices/${clientObj.uuid}`
+    let written: any = null
+    try {
+      const existing = (await this.configurator.secretsManager.getSecretAtPath(path)) as DeviceCredentials | null
+      const { version: _version, ...stored } = existing ?? { AMT_PASSWORD: null }
+      requireConnectedClient(clientId) // the read above awaited; never write for a client that has gone
+      written = await this.configurator.secretsManager.writeSecretWithObject(path, update(stored), {
+        hostname: clientObj.hostname
+      })
+    } catch (err) {
+      if (err instanceof ClientDisconnectedError) throw err
+      this.logger.error(`Failed to store credentials for device ${clientObj.uuid}: ${String(err)}`)
+    }
+    if (written == null) {
+      throw new DeviceSecretWriteError(`Failed to store credentials for device ${clientObj.uuid}`)
+    }
+  }
+
+  // Stores the AMT password an unactivated device is about to get, so a later failure can't leave the
+  // device with a password stored nowhere (#2990). There is no stored password yet that this could
+  // overwrite. The final SAVE_DEVICE_TO_SECRET_PROVIDER still writes the full entry.
+  storeAmtPassword = async (clientId: string): Promise<void> => {
+    const amtPassword = devices[clientId].amtPassword
+    if (amtPassword == null) {
+      return
+    }
+    await this.updateStoredCredentials(clientId, (stored) => ({ ...stored, AMT_PASSWORD: amtPassword }))
+  }
+
+  // Only a device that isn't activated yet has no stored password that a pre-write could overwrite
+  private isUnactivated = (input: ActivationContext): boolean =>
+    input.isActivated !== true && input.tlsCCMComplete !== true
+
   sendAdminSetup = async ({ input }: { input: ActivationContext }): Promise<any> => {
     const ips: IPS.Messages = input.ips
     const { clientId, certChainPfx } = input
@@ -532,6 +575,9 @@ export class Activation {
     const clientObj = devices[clientId]
     if (clientObj.nonce != null && clientObj.signature != null) {
       this.logProvisioningSignature('AdminSetup', certChainPfx.hashAlgorithm, { hashAlgorithm, signingAlgorithm })
+      if (this.isUnactivated(input)) {
+        await this.storeAmtPassword(clientId)
+      }
       input.xmlMessage = ips.HostBasedSetupService.AdminSetup(
         2,
         password,
@@ -580,6 +626,9 @@ export class Activation {
   sendClientSetup = async ({ input }: { input: ActivationContext }): Promise<any> => {
     const ips: IPS.Messages = input.ips
     const password = await this.getPassword(input)
+    if (this.isUnactivated(input)) {
+      await this.storeAmtPassword(input.clientId)
+    }
     input.xmlMessage = ips.HostBasedSetupService.Setup(2, password)
     return await invokeWsmanCall(input)
   }
@@ -593,13 +642,29 @@ export class Activation {
     // Encode to base64
     const encodedPassword = Buffer.from(result, 'binary').toString('base64')
     input.xmlMessage = amt.AuthorizationService.SetAdminACLEntryEx(AMTUserName, encodedPassword)
-    return await invokeWsmanCall(input)
+    // The stored password is the only one that works until the device accepts the new one, so the new
+    // one is stored as pending first and promoted after (#2990). Without an answer the pending one stays,
+    // and the Validator accepts it when the device reconnects with it.
+    const newPassword = devices[input.clientId].amtPassword
+    await this.updateStoredCredentials(input.clientId, (stored) => ({ ...stored, PENDING_AMT_PASSWORD: newPassword }))
+    const response = await invokeWsmanCall(input)
+    const accepted = returnValueOf(response, 'SetAdminAclEntryEx') === 0
+    await this.updateStoredCredentials(input.clientId, ({ PENDING_AMT_PASSWORD: _pending, ...stored }) =>
+      accepted ? { ...stored, AMT_PASSWORD: newPassword } : stored
+    )
+    return response
   }
 
   setMEBxPassword = async ({ input }: { input: ActivationContext }): Promise<any> => {
     const amt = new AMT.Messages()
     const mebxPassword = devices[input.clientId].mebxPassword
     if (mebxPassword != null) {
+      // Keep the stored MEBx password until the device has the new one; the final save, the next step,
+      // replaces it and clears the pending one (#2990).
+      await this.updateStoredCredentials(input.clientId, (stored) => ({
+        ...stored,
+        PENDING_MEBX_PASSWORD: mebxPassword
+      }))
       input.xmlMessage = amt.SetupAndConfigurationService.SetMEBXPassword(mebxPassword)
       return await invokeWsmanCall(input)
     }
@@ -2274,6 +2339,10 @@ export class Activation {
           },
           onError: [
             {
+              guard: ({ event }) => event.error instanceof DeviceSecretWriteError,
+              target: 'SAVE_DEVICE_TO_SECRET_PROVIDER_FAILURE'
+            },
+            {
               // A rejected digest challenge can be retried before TLS ACM failure handling.
               guard: ({ event }) => hasStatusCode(event.error) && event.error.statusCode === 401,
               actions: assign({
@@ -2519,6 +2588,10 @@ export class Activation {
           ],
           onError: [
             {
+              guard: ({ event }) => event.error instanceof DeviceSecretWriteError,
+              target: 'SAVE_DEVICE_TO_SECRET_PROVIDER_FAILURE'
+            },
+            {
               guard: ({ event }) => event.error instanceof GATEWAY_TIMEOUT_ERROR,
               actions: assign({ pendingTimeout: stepFailure('SETUP', 'Activation') }),
               target: 'CHECK_ACTIVATION_ON_AMT'
@@ -2713,6 +2786,10 @@ export class Activation {
             }
           ],
           onError: [
+            {
+              guard: ({ event }) => event.error instanceof DeviceSecretWriteError,
+              target: 'SAVE_DEVICE_TO_SECRET_PROVIDER_FAILURE'
+            },
             {
               // Recover a 401 through the bounded digest retry flow before TLS ACM failure handling.
               guard: ({ event }) => hasStatusCode(event.error) && event.error.statusCode === 401,
@@ -3172,11 +3249,22 @@ export class Activation {
           src: 'changeAMTPassword',
           input: ({ context }) => context,
           id: 'send-to-change-amt-password',
-          onDone: {
-            actions: [assign({ message: ({ event }) => event.output }), 'Reset Unauth Count'],
-            target: 'UPDATE_CREDENTIALS'
-          },
+          onDone: [
+            {
+              guard: ({ event }) => returnValueOf(event.output, 'SetAdminAclEntryEx') !== 0,
+              actions: assign({ message: ({ event }) => event.output }),
+              target: 'CHANGE_AMT_PASSWORD_FAILED'
+            },
+            {
+              actions: [assign({ message: ({ event }) => event.output }), 'Reset Unauth Count'],
+              target: 'UPDATE_CREDENTIALS'
+            }
+          ],
           onError: [
+            {
+              guard: ({ event }) => event.error instanceof DeviceSecretWriteError,
+              target: 'SAVE_DEVICE_TO_SECRET_PROVIDER_FAILURE'
+            },
             {
               // A rejected digest challenge can be retried before TLS ACM failure handling.
               guard: ({ event }) => hasStatusCode(event.error) && event.error.statusCode === 401,
@@ -3206,6 +3294,17 @@ export class Activation {
             }
           ]
         }
+      },
+      CHANGE_AMT_PASSWORD_FAILED: {
+        entry: assign(
+          failAt('CHANGE_AMT_PASSWORD', 'Activation', {
+            code: 'RPS_ACTIVATION_FAILED',
+            message: ({ context }) => `Failed to change the AMT password for device ${devices[context.clientId].uuid}`,
+            returnValue: ({ context }) => returnValueOf(context.message, 'SetAdminAclEntryEx'),
+            table: 'PT_STATUS'
+          })
+        ),
+        always: [{ guard: 'isTlsACMPhase', target: 'DEACTIVATION' }, { target: 'FAILED' }]
       },
       UNCONFIGURATION: {
         entry: [
