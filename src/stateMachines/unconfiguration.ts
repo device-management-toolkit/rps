@@ -306,6 +306,8 @@ export class Unconfiguration {
   deleteRemoteAccessService = async ({ input }): Promise<any> => {
     if (input.amt != null) {
       // AMT returns an array when it holds more than one MPS entry: delete each of them.
+      // A failed delete throws and stops the loop, so the step fails and the remaining entries are
+      // left for the next run. The last response is returned; the caller only needs success.
       const items = input.message.Envelope.Body.PullResponse.Items.AMT_ManagementPresenceRemoteSAP
       const entries = Array.isArray(items) ? items : [items]
       let response: any
@@ -949,7 +951,11 @@ export class Unconfiguration {
           onError: [
             {
               // AMT before 12.0 has no HTTP proxy class and answers HTTP 400: nothing to remove.
+              // Any HTTP 400 at this step is skipped, so log it to keep the skip visible.
               guard: 'isExpectedBadRequest',
+              actions: () => {
+                this.logger.warn('HTTP proxy access points not enumerated (HTTP 400): skipping their removal')
+              },
               target: 'REMOVE_REMOTE_ACCESS_POLICY_RULE_USER_INITIATED'
             },
             {

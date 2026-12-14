@@ -404,6 +404,23 @@ describe('Unconfiguration State Machine', () => {
     expect(snapshot.context.failure).toBeUndefined()
   })
 
+  it.each([
+    ['HTTP 401', { statusCode: 401, statusMessage: 'Unauthorized' }],
+    ['a timeout', new Error('Timed out waiting for a WSMAN response')]
+  ])('fails at ENUMERATE_HTTP_PROXY_ACCESS_POINT on %s', async (_name, error) => {
+    configuration.actors!.enumerateHTTPProxyAccessPoint = fromPromise(async () => await Promise.reject(error))
+    // Use the machine's own guard, so this fails if the guard starts to accept other errors.
+    delete configuration.guards!.isExpectedBadRequest
+    const visited: string[] = []
+    const service = createActor(unconfiguration.machine.provide(configuration), { input: unconfigContext })
+    service.subscribe((state) => visited.push(state.value as string))
+    service.start()
+    service.send({ type: 'REMOVECONFIG', clientId, output: null })
+    const snapshot = await waitFor(service, (s) => s.status === 'done')
+    expect(snapshot.value).toBe('FAILURE')
+    expect(visited).not.toContain('REMOVE_REMOTE_ACCESS_POLICY_RULE_USER_INITIATED')
+  })
+
   it('should eventually reach FAILURE after PULL_HTTP_PROXY_ACCESS_POINT', () =>
     new Promise<void>((resolve, reject) => {
       configuration.actors!.pullHTTPProxyAccessPoint = fromPromise(
