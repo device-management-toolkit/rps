@@ -1,3 +1,10 @@
+## [2.52.8](https://github.com/device-management-toolkit/rps/compare/v2.52.7...v2.52.8) (2026-12-14)
+
+
+### Bug Fixes
+
+* **activation:** store AMT password before it can be lost ([#3026](https://github.com/device-management-toolkit/rps/issues/3026)) ([e0ac3ab](https://github.com/device-management-toolkit/rps/commit/e0ac3ab3d927bdff7705cec6f713f74aadf9a9a7)), closes [#2990](https://github.com/device-management-toolkit/rps/issues/2990)
+
 ## [2.52.7](https://github.com/device-management-toolkit/rps/compare/v2.52.6...v2.52.7) (2026-12-11)
 
 
