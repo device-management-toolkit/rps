@@ -870,6 +870,16 @@ describe('Activation State Machine', () => {
       vi.spyOn(activation.configurator.secretsManager, 'writeSecretWithObject').mockRejectedValueOnce(err)
       await expect(activation.saveDeviceInfoToSecretProvider({ input: context })).rejects.toBe(err)
     })
+    it('should throw if the secret provider write fails and returns null', async () => {
+      const clientObj: any = devices[clientId]
+      clientObj.amtPassword = 'testPw'
+      clientObj.mebxPassword = 'testPw'
+      vi.spyOn(activation.configurator.secretsManager, 'getSecretAtPath').mockResolvedValueOnce(null)
+      vi.spyOn(activation.configurator.secretsManager, 'writeSecretWithObject').mockResolvedValueOnce(null)
+      await expect(activation.saveDeviceInfoToSecretProvider({ input: context })).rejects.toThrow(
+        'Failed to save device credentials to secret provider'
+      )
+    })
     it('should return false if amtPassword is nul', async () => {
       const clientObj: any = devices[clientId]
       clientObj.amtPassword = null
@@ -1145,6 +1155,7 @@ describe('Activation State Machine', () => {
           'NETWORK_CONFIGURATION',
           'FEATURES_CONFIGURATION',
           'SYNC_ACTIVATION_TIME',
+          'REMOVE_ABANDONED_TLS_OBJECTS',
           'PROVISIONED'
         ]
         const ccmActivationService = createActor(mockActivationMachine, { input: context })
@@ -1161,6 +1172,68 @@ describe('Activation State Machine', () => {
             expect(sendProgressToDeviceSpy).toHaveBeenCalledWith(clientId, 'Configuring AMT features')
             expect(timeSyncInputSpy).toHaveBeenCalledWith(true)
             resolve()
+          }
+        })
+
+        ccmActivationService.start()
+        ccmActivationService.send({ type: 'ACTIVATION', clientId, tenantId: '', friendlyName: null as any })
+        vi.runAllTicks()
+      }))
+
+    it('should fail, not reach SAVE_DEVICE_TO_MPS, when the device secret write returns null', () =>
+      new Promise<void>((resolve, reject) => {
+        vi.useFakeTimers()
+
+        context.profile.activation = 'ccmactivate'
+        devices[clientId].ClientData.payload.ver = '12.0.92'
+        devices[clientId].ClientData.payload.action = ClientAction.CLIENTCTLMODE
+        devices[clientId].amtPassword = 'Intel123!'
+
+        config.guards = {
+          isAdminMode: () => false,
+          isTlsActivation: () => false,
+          isDeviceClientModeActivated: () => true,
+          hasCIRAProfile: () => false,
+          isDigestRealmInvalid: () => false,
+          canActivate: () => true,
+          isActivated: () => false,
+          isAMT19OrNewer: () => false,
+          isTLSEnforced: () => false
+        }
+        config.actors!.getAMTProfile = fromPromise(
+          async ({ input }) =>
+            await Promise.resolve({
+              clientId,
+              profile: { profileName: 'ccm-profile', activation: 'ccmactivate', amtPassword: 'Intel123!' }
+            })
+        )
+        vi.spyOn(activation.configurator.secretsManager, 'getSecretAtPath').mockResolvedValue(null)
+        vi.spyOn(activation.configurator.secretsManager, 'writeSecretWithObject').mockResolvedValue(null)
+        config.actors!.saveDeviceInfoToSecretProvider = fromPromise(activation.saveDeviceInfoToSecretProvider)
+        const saveToMpsSpy = vi.fn(async () => await Promise.resolve(true))
+        config.actors!.saveDeviceInfoToMPS = fromPromise(saveToMpsSpy)
+
+        const mockActivationMachine = activation.machine.provide(config)
+        const visited: string[] = []
+        const ccmActivationService = createActor(mockActivationMachine, { input: context })
+        ccmActivationService.subscribe((state) => {
+          visited.push(JSON.stringify(state.value))
+          if (state.matches('DELAYED_TRANSITION')) {
+            vi.advanceTimersByTime(10000)
+          } else if (state.matches('FINAL')) {
+            // FAILED is transient (always -> FINAL), so assert on the final snapshot
+            try {
+              expect(visited).toContain('"SETUP"')
+              expect(visited).toContain('"SAVE_DEVICE_TO_SECRET_PROVIDER"')
+              expect(visited).not.toContain('"SAVE_DEVICE_TO_MPS"')
+              expect(state.context.errorMessage).toBe('Failed to save device information to Secret Provider')
+              expect(saveToMpsSpy).not.toHaveBeenCalled()
+              resolve()
+            } catch (err) {
+              reject(err)
+            }
+          } else if (state.matches('PROVISIONED')) {
+            reject(new Error(`reached PROVISIONED: ${visited.join(' > ')}`))
           }
         })
 
@@ -1206,6 +1279,7 @@ describe('Activation State Machine', () => {
           'NETWORK_CONFIGURATION',
           'FEATURES_CONFIGURATION',
           'SYNC_ACTIVATION_TIME',
+          'REMOVE_ABANDONED_TLS_OBJECTS',
           'PROVISIONED'
         ]
         const acmActivationService = createActor(mockActivationMachine, { input: context })
@@ -1266,6 +1340,7 @@ describe('Activation State Machine', () => {
           'FEATURES_CONFIGURATION',
           'CIRA',
           'SYNC_ACTIVATION_TIME',
+          'REMOVE_ABANDONED_TLS_OBJECTS',
           'PROVISIONED'
         ]
         const acmActivationService = createActor(mockActivationMachine, { input: context })
@@ -1470,6 +1545,7 @@ describe('Activation State Machine', () => {
           'FEATURES_CONFIGURATION',
           'CIRA',
           'SYNC_ACTIVATION_TIME',
+          'REMOVE_ABANDONED_TLS_OBJECTS',
           'PROVISIONED'
         ]
         const acmActivationService = createActor(mockActivationMachine, { input: context })
@@ -1873,6 +1949,7 @@ describe('Activation State Machine', () => {
           'FEATURES_CONFIGURATION',
           'CIRA',
           'SYNC_ACTIVATION_TIME',
+          'REMOVE_ABANDONED_TLS_OBJECTS',
           'PROVISIONED'
         ]
         const acmActivationService = createActor(mockActivationMachine, { input: context })
@@ -2034,6 +2111,7 @@ describe('Activation State Machine', () => {
           'FEATURES_CONFIGURATION',
           'CIRA',
           'SYNC_ACTIVATION_TIME',
+          'REMOVE_ABANDONED_TLS_OBJECTS',
           'PROVISIONED'
         ]
 
@@ -2344,6 +2422,7 @@ describe('Activation State Machine', () => {
           'FEATURES_CONFIGURATION',
           'CIRA',
           'SYNC_ACTIVATION_TIME',
+          'REMOVE_ABANDONED_TLS_OBJECTS',
           'PROVISIONED'
         ]
 
@@ -2411,6 +2490,7 @@ describe('Activation State Machine', () => {
           'FEATURES_CONFIGURATION',
           'CIRA',
           'SYNC_ACTIVATION_TIME',
+          'REMOVE_ABANDONED_TLS_OBJECTS',
           'PROVISIONED'
         ]
         const acmActivationService = createActor(mockActivationMachine, { input: context })
@@ -3158,6 +3238,7 @@ describe('Activation State Machine', () => {
           'TLS',
           'SAVE_POST_PROVISIONING_CERTS',
           'SYNC_ACTIVATION_TIME',
+          'REMOVE_ABANDONED_TLS_OBJECTS',
           'PROVISIONED'
         ]
         const ccmActivationService = createActor(mockActivationMachine, { input: context })
@@ -3214,6 +3295,7 @@ describe('Activation State Machine', () => {
           'NETWORK_CONFIGURATION',
           'FEATURES_CONFIGURATION',
           'SYNC_ACTIVATION_TIME',
+          'REMOVE_ABANDONED_TLS_OBJECTS',
           'PROVISIONED'
         ]
         const acmActivationService = createActor(mockActivationMachine, { input: context })
@@ -3522,7 +3604,9 @@ describe('Activation State Machine', () => {
       const onDone = states.SYNC_ACTIVATION_TIME.invoke.onDone
 
       expect(onDone[0].guard({ event: { output: { status: 'success' } } })).toBe(true)
-      expect(onDone[0].target).toBe('PROVISIONED')
+      // Success continues to the last cleanup step, which is the only way into PROVISIONED.
+      expect(onDone[0].target).toBe('REMOVE_ABANDONED_TLS_OBJECTS')
+      expect(states.REMOVE_ABANDONED_TLS_OBJECTS.invoke.onDone).toBe('PROVISIONED')
       expect(onDone[1].target).toBe('FAILED')
     })
 
@@ -3578,6 +3662,7 @@ describe('Activation State Machine', () => {
           'NETWORK_CONFIGURATION',
           'FEATURES_CONFIGURATION',
           'SYNC_ACTIVATION_TIME',
+          'REMOVE_ABANDONED_TLS_OBJECTS',
           'PROVISIONED'
         ]
         const service = createActor(mockActivationMachine, { input: context })
@@ -3843,6 +3928,17 @@ describe('Activation State Machine', () => {
             TLS_ISSUED_CERTIFICATE: 'issuedCert'
           },
           expect.any(Object)
+        )
+      })
+
+      it('should throw if the secret provider write fails and returns null', async () => {
+        const clientObj = devices[clientId]
+        clientObj.amtPassword = 'testAMTpw'
+        clientObj.tls = { issuedCertPEM: 'issuedCert' } as any
+        vi.spyOn(activation.configurator.secretsManager, 'getSecretAtPath').mockResolvedValueOnce(null)
+        vi.spyOn(activation.configurator.secretsManager, 'writeSecretWithObject').mockResolvedValueOnce(null)
+        await expect(activation.saveTlsTunnelCerts({ input: context } as any)).rejects.toThrow(
+          'Failed to save device credentials to secret provider'
         )
       })
 
@@ -4567,5 +4663,76 @@ describe('TLS reuse state at the start of a provisioning attempt', () => {
     } finally {
       actor.stop()
     }
+  })
+})
+
+describe('Removing abandoned TLS objects as the last step of activation', () => {
+  const run = async (
+    options: { timeSync?: unknown; cleanup?: () => Promise<unknown> } = {}
+  ): Promise<{ order: string[]; value: any }> => {
+    const order: string[] = []
+    const machine = new Activation().machine.provide({
+      actors: {
+        saveTlsTunnelCerts: fromPromise(async () => {
+          order.push('save certificate')
+          return true
+        }),
+        timeSync: fromPromise(async () => options.timeSync ?? { status: 'success' }) as any,
+        unconfiguration: fromPromise(async () => {
+          order.push('cleanup')
+          return await (options.cleanup?.() ?? Promise.resolve({}))
+        }) as any
+      }
+    })
+    // The AMT 19+ post-provisioning route: TLS is provisioned after the broad Stage 6 pass has already run.
+    const snapshot = await runMachineSegment(
+      machine,
+      'SAVE_POST_PROVISIONING_CERTS',
+      { clientId: 'abandoned-tls-cleanup-test', errorMessage: '' },
+      ['PROVISIONED', 'FAILED']
+    )
+    return { order, value: snapshot.value }
+  }
+
+  it('completes activation through the real cleanup machine after sending its cleanup event', async () => {
+    const id = 'real-abandoned-tls-cleanup'
+    devices[id] = { uuid: id, tlsEnforced: true, status: {} } as any
+    const activation = new Activation()
+    const readSecret = vi.fn(async () => null)
+    activation.unconfiguration.configurator = {
+      ready: Promise.resolve(),
+      secretsManager: { getSecretAtPath: readSecret }
+    } as any
+    try {
+      const snapshot = await runMachineSegment(
+        activation.machine,
+        'REMOVE_ABANDONED_TLS_OBJECTS',
+        { clientId: id, amt: new AMT.Messages(), httpHandler: new HttpHandler() },
+        ['PROVISIONED', 'FAILED']
+      )
+      expect(snapshot.value).toBe('PROVISIONED')
+      expect(readSecret).toHaveBeenCalledWith(`devices/${id}`)
+    } finally {
+      delete devices[id]
+    }
+  })
+
+  it('cleans up after the replacement identity is saved on the post-provisioning route', async () => {
+    expect(await run()).toEqual({ order: ['save certificate', 'cleanup'], value: 'PROVISIONED' })
+  })
+
+  it.each([
+    ['throws', async () => await Promise.reject(new Error('cleanup crashed'))],
+    [
+      'reports a failure',
+      async () => await Promise.resolve({ errorMessage: 'Failed to delete abandoned TLS key pair' })
+    ]
+  ])('still provisions when the cleanup %s', async (_name, cleanup) => {
+    expect((await run({ cleanup })).value).toBe('PROVISIONED')
+  })
+
+  it('does not clean up when activation fails before it', async () => {
+    const result = await run({ timeSync: { status: 'error', errorMessage: 'no time' } })
+    expect(result).toEqual({ order: ['save certificate'], value: 'FAILED' })
   })
 })

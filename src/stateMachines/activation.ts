@@ -739,9 +739,13 @@ export class Activation {
     }
 
     requireConnectedClient(input.clientId) // the read above awaited; never write for a client that has gone
-    await this.configurator.secretsManager.writeSecretWithObject(`devices/${clientObj.uuid}`, data, {
+    const written = await this.configurator.secretsManager.writeSecretWithObject(`devices/${clientObj.uuid}`, data, {
       hostname: clientObj.hostname
     })
+    // Secret providers return null on a failed write; the device password must not be lost silently (#2946)
+    if (written == null) {
+      throw new globalThis.Error('Failed to save device credentials to secret provider')
+    }
     return true
   }
 
@@ -1499,9 +1503,12 @@ export class Activation {
     }
 
     requireConnectedClient(input.clientId) // the read above awaited; never write for a client that has gone
-    await this.configurator.secretsManager.writeSecretWithObject(`devices/${clientObj.uuid}`, data, {
+    const written = await this.configurator.secretsManager.writeSecretWithObject(`devices/${clientObj.uuid}`, data, {
       hostname: clientObj.hostname
     })
+    if (written == null) {
+      throw new globalThis.Error('Failed to save device credentials to secret provider')
+    }
     this.logger.info(`Stored TLS leaf cert in vault for device ${clientObj.uuid}`)
     return true
   }
@@ -3463,7 +3470,7 @@ export class Activation {
           onDone: [
             {
               guard: ({ event }) => (event.output as any)?.status === 'success',
-              target: 'PROVISIONED'
+              target: 'REMOVE_ABANDONED_TLS_OBJECTS'
             },
             {
               actions: assign((args) => {
@@ -3490,6 +3497,29 @@ export class Activation {
         },
         on: {
           ONFAILED: 'FAILED'
+        }
+      },
+      // Every route reaches PROVISIONED through here, after the replacement identity has been saved.
+      // Best effort: the cleanup logs its own failures and never fails the activation.
+      REMOVE_ABANDONED_TLS_OBJECTS: {
+        entry: sendTo('abandoned-tls-cleanup', { type: 'REMOVE_ABANDONED_TLS' }),
+        invoke: {
+          src: 'unconfiguration',
+          id: 'abandoned-tls-cleanup',
+          input: ({ context }) => ({
+            clientId: context.clientId,
+            profile: context.profile,
+            httpHandler: context.httpHandler,
+            retryCount: 0,
+            privateCerts: [],
+            tlsSettingData: [],
+            publicKeyCertificates: [],
+            amt: context.amt,
+            ips: context.ips,
+            cim: context.cim
+          }),
+          onDone: 'PROVISIONED',
+          onError: 'PROVISIONED'
         }
       },
       PROVISIONED: {

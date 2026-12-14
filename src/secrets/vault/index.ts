@@ -48,7 +48,7 @@ export function kvMetadataPathCandidates(secretsPath: string | undefined): strin
 }
 
 export class VaultService implements ISecretManagerService {
-  gotClient: Got
+  gotClient: Pick<Got, 'get' | 'post' | 'patch' | 'delete'>
   logger: ILogger
   // got has no default timeout: a Vault or proxy that never answers the metadata request would
   // otherwise stall the caller after the secret is already stored.
