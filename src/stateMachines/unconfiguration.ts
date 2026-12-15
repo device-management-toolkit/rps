@@ -305,12 +305,17 @@ export class Unconfiguration {
 
   deleteRemoteAccessService = async ({ input }): Promise<any> => {
     if (input.amt != null) {
-      const selector = {
-        name: 'Name',
-        value: input.message.Envelope.Body.PullResponse.Items.AMT_ManagementPresenceRemoteSAP.Name
+      // AMT returns an array when it holds more than one MPS entry: delete each of them.
+      // A failed delete throws and stops the loop, so the step fails and the remaining entries are
+      // left for the next run. The last response is returned; the caller only needs success.
+      const items = input.message.Envelope.Body.PullResponse.Items.AMT_ManagementPresenceRemoteSAP
+      const entries = Array.isArray(items) ? items : [items]
+      let response: any
+      for (const entry of entries) {
+        input.xmlMessage = input.amt.ManagementPresenceRemoteSAP.Delete({ name: 'Name', value: entry.Name })
+        response = await invokeWsmanCall(input)
       }
-      input.xmlMessage = input.amt.ManagementPresenceRemoteSAP.Delete(selector)
-      return await invokeWsmanCall(input)
+      return response
     } else {
       this.logger.error('Null object in deleteRemoteAccessService()')
     }
@@ -943,15 +948,26 @@ export class Unconfiguration {
             actions: assign({ message: ({ event }) => event.output }),
             target: 'PULL_HTTP_PROXY_ACCESS_POINT'
           },
-          onError: {
-            actions: assign(
-              failAt('ENUMERATE_HTTP_PROXY_ACCESS_POINT', 'Unconfiguration', {
-                message: 'Failed to enumerate HTTP Proxy Access Point',
-                error: ({ event }) => event.error
-              })
-            ),
-            target: 'FAILURE'
-          }
+          onError: [
+            {
+              // AMT before 12.0 has no HTTP proxy class and answers HTTP 400: nothing to remove.
+              // Any HTTP 400 at this step is skipped, so log it to keep the skip visible.
+              guard: 'isExpectedBadRequest',
+              actions: () => {
+                this.logger.warn('HTTP proxy access points not enumerated (HTTP 400): skipping their removal')
+              },
+              target: 'REMOVE_REMOTE_ACCESS_POLICY_RULE_USER_INITIATED'
+            },
+            {
+              actions: assign(
+                failAt('ENUMERATE_HTTP_PROXY_ACCESS_POINT', 'Unconfiguration', {
+                  message: 'Failed to enumerate HTTP Proxy Access Point',
+                  error: ({ event }) => event.error
+                })
+              ),
+              target: 'FAILURE'
+            }
+          ]
         }
       },
       PULL_HTTP_PROXY_ACCESS_POINT: {
