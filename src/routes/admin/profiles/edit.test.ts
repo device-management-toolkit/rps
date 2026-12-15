@@ -667,7 +667,7 @@ describe('handleWifiConfigs tests', () => {
     vi.clearAllMocks()
   })
 
-  it('should delete profile wifi configs if oldConfig has dhcp enabled and newConfig does not have dhcp enabled', async () => {
+  it('should replace profile wifi configs when newConfig has dhcp enabled', async () => {
     const result = await handleWifiConfigs(newConfig, oldConfig, profileWifiConfigsDb as any)
 
     expect(deleteProfileWifiConfigsSpy).toHaveBeenCalledWith('profileName1', 'tenantId')
@@ -677,9 +677,19 @@ describe('handleWifiConfigs tests', () => {
     ])
   })
 
-  it('should delete profile wifi configs and set wifiConfigs to newConfig.wifiConfigs if oldConfig and newConfig have different dhcpEnabled values', async () => {
+  it('should keep newConfig.wifiConfigs when newConfig does not have dhcp enabled', async () => {
     oldConfig.dhcpEnabled = true
     newConfig.dhcpEnabled = false
+
+    const result = await handleWifiConfigs(newConfig, oldConfig, profileWifiConfigsDb as any)
+
+    expect(deleteProfileWifiConfigsSpy).toHaveBeenCalledWith('profileName1', 'tenantId')
+    expect(result).toEqual(newConfig.wifiConfigs)
+  })
+
+  it('should clear profile wifi configs when newConfig has none', async () => {
+    newConfig.dhcpEnabled = false
+    newConfig.wifiConfigs = undefined
 
     const result = await handleWifiConfigs(newConfig, oldConfig, profileWifiConfigsDb as any)
 

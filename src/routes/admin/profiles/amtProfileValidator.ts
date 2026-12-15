@@ -125,9 +125,6 @@ export const amtProfileValidator = (): ValidationChain[] => [
     .optional({ nullable: true })
     .isArray()
     .custom(async (value, { req }) => {
-      if (!req.body.dhcpEnabled && value?.length > 0) {
-        throw new Error('Wifi supports only DHCP in AMT')
-      }
       if (value.length > 8) {
         throw new Error('A maximum of 8 wifi profiles can be stored at a time.')
       }
@@ -308,11 +305,6 @@ export const profileUpdateValidator = (): any => [
     .optional({ nullable: true })
     .isArray()
     .custom(async (value, { req }) => {
-      if (value?.length > 0 && req.body.dhcpEnabled == null) {
-        throw new Error('DHCP enabled should be true')
-      } else if (!req.body.dhcpEnabled && value?.length > 0) {
-        throw new Error('Wifi supports only DHCP in AMT')
-      }
       if (value.length > 8) {
         throw new Error('A maximum of 8 wifi profiles can be stored at a time.')
       }
