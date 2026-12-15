@@ -1,3 +1,10 @@
+## [2.52.9](https://github.com/device-management-toolkit/rps/compare/v2.52.8...v2.52.9) (2026-12-15)
+
+
+### Bug Fixes
+
+* **state-machine:** finish unconfiguration on AMT without HTTP proxy support ([#3083](https://github.com/device-management-toolkit/rps/issues/3083)) ([3b123b2](https://github.com/device-management-toolkit/rps/commit/3b123b2241f00d9dc10b044b45653ea3770385f8))
+
 ## [2.52.8](https://github.com/device-management-toolkit/rps/compare/v2.52.7...v2.52.8) (2026-12-14)
 
 
