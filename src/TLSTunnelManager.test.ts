@@ -15,42 +15,44 @@ import {
   getTrustedAmtRoots,
   TLSTunnelManager
 } from './TLSTunnelManager.js'
+import { AMT_DICE_SUBCA_CERTS } from './certs/amt-dice.js'
 import { DEBUG_DEVICE_TOP_PEM, PUBLISHED_DICE_SUBCA_PEM } from './test/helper/diceCerts.js'
 
-const DEBUG_ROOT_FP = '24:F8:14:D4:F9:C1:8A:0A:B7:95:D4:49:71:18:30:DD:D2:C9:55:6F:D5:28:93:8D:A2:BD:FE:2C:C6:CC:41:9C'
-const RELEASE_ROOT_FP =
-  '80:31:CD:5E:07:D4:9B:E7:F3:08:90:0E:F1:77:51:45:CD:E8:D2:64:D3:85:45:00:38:F2:E8:29:04:D5:C9:07'
+const DEBUG_SUBCA_FP = 'AD:79:7C:06:1C:EC:A3:88:3B:3C:CB:ED:40:8B:26:49:8E:84:71:1C:5B:E5:B2:71:65:14:31:42:F8:E0:1A:60'
+const SUBCA_FP = 'FB:31:E4:10:9E:75:63:53:2B:3D:19:79:57:28:2A:5C:7A:9B:5D:C8:AC:49:B4:B7:BD:B0:C7:B8:A8:CF:48:F0'
 
-/** Fingerprints of the trusted roots that sign `top`. */
-function signers(roots: ReturnType<typeof getTrustedAmtRoots>, top: crypto.X509Certificate): string[] {
-  return roots.filter(({ cert }) => top.verify(cert.publicKey)).map(({ cert }) => cert.fingerprint256)
+/** Fingerprints of the trust anchors that `top` is, or is signed by. */
+function anchors(roots: ReturnType<typeof getTrustedAmtRoots>, top: crypto.X509Certificate): string[] {
+  return roots
+    .filter(({ cert }) => top.fingerprint256 === cert.fingerprint256 || top.verify(cert.publicKey))
+    .map(({ cert }) => cert.fingerprint256)
 }
 
 describe('getTrustedAmtRoots', () => {
   const productionTop = new crypto.X509Certificate(PUBLISHED_DICE_SUBCA_PEM)
   const debugTop = new crypto.X509Certificate(DEBUG_DEVICE_TOP_PEM)
 
-  it('trusts only release roots when the debug root is not enabled', () => {
+  it('trusts only the production SubCA when the debug root is not enabled', () => {
     const roots = getTrustedAmtRoots(false)
     expect(roots.some(({ debug }) => debug)).toBe(false)
     const fps = roots.map(({ cert }) => cert.fingerprint256)
-    expect(fps).toContain(RELEASE_ROOT_FP)
-    expect(fps).not.toContain(DEBUG_ROOT_FP)
+    expect(fps).toContain(SUBCA_FP)
+    expect(fps).not.toContain(DEBUG_SUBCA_FP)
   })
 
-  it('accepts a production device chain through the release root in either setting', () => {
-    expect(signers(getTrustedAmtRoots(false), productionTop)).toEqual([RELEASE_ROOT_FP])
-    expect(signers(getTrustedAmtRoots(true), productionTop)).toEqual([RELEASE_ROOT_FP])
+  it('accepts a production device chain through the production SubCA in either setting', () => {
+    expect(anchors(getTrustedAmtRoots(false), productionTop)).toEqual([SUBCA_FP])
+    expect(anchors(getTrustedAmtRoots(true), productionTop)).toEqual([SUBCA_FP])
   })
 
-  it('refuses a debug-signed device chain when the debug root is not enabled', () => {
-    expect(signers(getTrustedAmtRoots(false), debugTop)).toEqual([])
+  it('refuses a debug device chain when the debug root is not enabled', () => {
+    expect(anchors(getTrustedAmtRoots(false), debugTop)).toEqual([])
   })
 
-  it('accepts a debug-signed device chain only through the debug root when enabled', () => {
+  it('accepts a debug device chain only through the debug SubCA when enabled', () => {
     const roots = getTrustedAmtRoots(true)
-    expect(roots.filter(({ debug }) => debug).map(({ cert }) => cert.fingerprint256)).toEqual([DEBUG_ROOT_FP])
-    expect(signers(roots, debugTop)).toEqual([DEBUG_ROOT_FP])
+    expect(roots.filter(({ debug }) => debug).map(({ cert }) => cert.fingerprint256)).toEqual([DEBUG_SUBCA_FP])
+    expect(anchors(roots, debugTop)).toEqual([DEBUG_SUBCA_FP])
   })
 })
 
@@ -114,12 +116,12 @@ describe('refusing a DICE chain', () => {
     const off = verify(false, [forgedSubCA()]).reason
     const on = verify(true, [forgedSubCA()]).reason
 
-    expect(off).toContain(`fp256=${RELEASE_ROOT_FP}`)
-    expect(off).toContain('DCP DICE Global Root CA')
-    expect(off).not.toContain(DEBUG_ROOT_FP)
+    expect(off).toContain(`fp256=${SUBCA_FP}`)
+    expect(off).toContain('Intel DICE SubCA CAID:343_1')
+    expect(off).not.toContain(DEBUG_SUBCA_FP)
     expect(off).not.toContain('[DICE debug root]')
-    expect(on).toContain(`fp256=${RELEASE_ROOT_FP}`)
-    expect(on).toContain(`fp256=${DEBUG_ROOT_FP}`)
+    expect(on).toContain(`fp256=${SUBCA_FP}`)
+    expect(on).toContain(`fp256=${DEBUG_SUBCA_FP}`)
     expect(on).toContain('[DICE debug root]')
     // The ODCA roots are listed as well.
     for (const pem of AMT_ODCA_ROOT_CERTS) {
@@ -207,7 +209,7 @@ describe('refusing a DICE chain', () => {
       expect(verdict.ok).toBe(true)
       expect(verdict.reason).toContain('DICE debug root')
       expect(warnings).toHaveLength(1)
-      expect(warnings[0]).toContain(`fp=${DEBUG_ROOT_FP}`)
+      expect(warnings[0]).toContain(`fp=${DEBUG_SUBCA_FP}`)
     })
 
     it.each([false, true])(
@@ -237,7 +239,7 @@ describe('refusing a DICE chain', () => {
   })
 })
 
-describe('Intel DICE SubCA pin and CA constraints', () => {
+describe('Intel DICE SubCA as the trust anchor, and CA constraints', () => {
   const production = new crypto.X509Certificate(PUBLISHED_DICE_SUBCA_PEM)
   const debugTop = new crypto.X509Certificate(DEBUG_DEVICE_TOP_PEM)
   const original = Environment.Config
@@ -246,84 +248,143 @@ describe('Intel DICE SubCA pin and CA constraints', () => {
     Environment.Config = original
   })
 
-  /** A self-signed certificate with the given basicConstraints, standing in for a certificate Intel did not issue. */
-  const selfSigned = (cn: string, isCa: boolean): crypto.X509Certificate => {
+  interface Issued {
+    cert: crypto.X509Certificate
+    pem: string
+    keys: forge.pki.rsa.KeyPair
+    forgeCert: forge.pki.Certificate
+  }
+
+  /** A certificate for the chain tests, signed by `issuer` or self-signed. Stands in for certificates we cannot sign. */
+  const issue = (cn: string, isCa: boolean, issuer?: Issued): Issued => {
     const keys = forge.pki.rsa.generateKeyPair(1024)
     const cert = forge.pki.createCertificate()
     cert.publicKey = keys.publicKey
     cert.serialNumber = '01'
     cert.validity.notBefore = new Date(Date.now() - 1000)
     cert.validity.notAfter = new Date(Date.now() + 86400000)
-    const name = [{ name: 'commonName', value: cn }]
-    cert.setSubject(name)
-    cert.setIssuer(name)
+    cert.setSubject([{ name: 'commonName', value: cn }])
+    cert.setIssuer(issuer != null ? issuer.forgeCert.subject.attributes : cert.subject.attributes)
     cert.setExtensions([{ name: 'basicConstraints', cA: isCa }])
-    cert.sign(keys.privateKey, forge.md.sha256.create())
-    return new crypto.X509Certificate(forge.pki.certificateToPem(cert))
+    cert.sign((issuer ?? { keys }).keys.privateKey, forge.md.sha256.create())
+    const pem = forge.pki.certificateToPem(cert)
+    return { cert: new crypto.X509Certificate(pem), pem, keys, forgeCert: cert }
   }
 
-  const verify = (allowDebugRoot: boolean, chain: crypto.X509Certificate[]): { ok: boolean; reason: string } => {
+  const verify = (
+    allowDebugRoot: boolean,
+    chain: crypto.X509Certificate[]
+  ): { ok: boolean; reason: string; summary?: string } => {
     Environment.Config = { ...original, amt_dice_allow_debug_root: allowDebugRoot } as any
     const manager: any = new TLSTunnelManager({} as any, 'client', true)
     manager.peerChainDer = chain.map((cert) => cert.raw)
     return manager.verifyAmtChainAgainstODCA({})
   }
 
-  it('accepts a chain that contains the production SubCA for the release root', () => {
-    expect(diceChainRefusal([production], false)).toBeUndefined()
+  /** Trusts `pem` as an Intel DICE SubCA for the duration of one test. */
+  const trustAsSubCA = (pem: string): void => {
+    AMT_DICE_SUBCA_CERTS.push(pem)
+  }
+
+  afterEach(() => {
+    AMT_DICE_SUBCA_CERTS.length = 1
+  })
+
+  it('accepts a chain that ends at the production SubCA', () => {
     expect(verify(false, [production]).ok).toBe(true)
   })
 
-  it('accepts a chain that contains the pre-production SubCA for the debug root', () => {
-    expect(diceChainRefusal([debugTop], true)).toBeUndefined()
+  it('accepts a chain that ends at the pre-production SubCA only when the debug root is enabled', () => {
     expect(verify(true, [debugTop]).ok).toBe(true)
+    expect(verify(false, [debugTop]).ok).toBe(false)
   })
 
-  it('refuses a chain that is signed by the DCP root but does not contain the Intel DICE SubCA', () => {
-    const other = selfSigned('Some other DICE SubCA', true)
+  it('accepts a chain signed by a trusted SubCA whose SubCA is not sent', () => {
+    const subCa = issue('Intel DICE SubCA CAID:343_1', true)
+    const leaf = issue('AMT RCFG', false, subCa)
+    trustAsSubCA(subCa.pem)
 
-    expect(diceChainRefusal([other], false)).toContain('does not contain the pinned Intel DICE SubCA CAID:343_1')
-    expect(diceChainRefusal([other], true)).toContain('does not contain the pinned Intel DICE debug SubCA CAID:343_1')
+    expect(verify(false, [leaf.cert]).ok).toBe(true)
   })
 
-  it('does not accept the pre-production SubCA for the release root, or the production SubCA for the debug root', () => {
-    expect(diceChainRefusal([debugTop], false)).toContain('pinned Intel DICE SubCA')
-    expect(diceChainRefusal([production], true)).toContain('pinned Intel DICE debug SubCA')
+  it('accepts a chain that also carries the certificate above the trusted SubCA', () => {
+    const root = issue('DCP DICE Global Root CA', true)
+    const subCa = issue('Intel DICE SubCA CAID:343_1', true, root)
+    const leaf = issue('AMT RCFG', false, subCa)
+    trustAsSubCA(subCa.pem)
+
+    expect(
+      verify(false, [
+        leaf.cert,
+        subCa.cert,
+        root.cert
+      ]).ok
+    ).toBe(true)
+    expect(
+      verify(false, [
+        leaf.cert,
+        subCa.cert,
+        root.cert
+      ]).reason
+    ).toContain('chain contains trusted AMT root')
+  })
+
+  it('refuses the same chain when its SubCA is not trusted', () => {
+    const root = issue('DCP DICE Global Root CA', true)
+    const subCa = issue('Intel DICE SubCA CAID:343_1', true, root)
+    const leaf = issue('AMT RCFG', false, subCa)
+
+    expect(
+      verify(false, [
+        leaf.cert,
+        subCa.cert,
+        root.cert
+      ]).ok
+    ).toBe(false)
   })
 
   it('refuses a certificate that issues another one but is not a CA', () => {
-    const leaf = selfSigned('AMT RCFG', false)
-    const notCa = selfSigned('CSME NVL SVN 01 AMT CA', false)
+    const subCa = issue('Intel DICE SubCA CAID:343_1', true)
+    const notCa = issue('CSME NVL SVN 01 AMT CA', false, subCa)
+    const leaf = issue('AMT RCFG', false, notCa)
+    trustAsSubCA(subCa.pem)
 
-    expect(
-      diceChainRefusal(
-        [
-          leaf,
-          notCa,
-          production
-        ],
-        false
-      )
-    ).toBe('chain[1] issues a certificate but is not a CA certificate (basicConstraints CA:TRUE is missing)')
+    const verdict = verify(false, [
+      leaf.cert,
+      notCa.cert,
+      subCa.cert
+    ])
+
+    expect(verdict.ok).toBe(false)
+    expect(verdict.reason).toBe(
+      'chain[1] issues a certificate but is not a CA certificate (basicConstraints CA:TRUE is missing)'
+    )
+    expect(verdict.summary).toBe('Intel DICE chain verification failed: an issuer is not a CA certificate')
   })
 
   it('accepts issuers that are CAs, and a leaf that is not', () => {
-    const leaf = selfSigned('AMT RCFG', false)
-    const ca = selfSigned('CSME NVL SVN 01 AMT CA', true)
+    const subCa = issue('Intel DICE SubCA CAID:343_1', true)
+    const ca = issue('CSME NVL SVN 01 AMT CA', true, subCa)
+    const leaf = issue('AMT RCFG', false, ca)
+    trustAsSubCA(subCa.pem)
 
     expect(
-      diceChainRefusal(
-        [
-          leaf,
-          ca,
-          production
-        ],
-        false
-      )
+      diceChainRefusal([
+        leaf.cert,
+        ca.cert,
+        subCa.cert
+      ])
     ).toBeUndefined()
+    expect(
+      verify(false, [
+        leaf.cert,
+        ca.cert,
+        subCa.cert
+      ]).ok
+    ).toBe(true)
   })
 
-  it('does not apply to ODCA chains', () => {
+  it('does not apply the CA check to ODCA chains', () => {
     const odcaRoot = new crypto.X509Certificate(AMT_ODCA_ROOT_CERTS[0])
 
     expect(verify(false, [odcaRoot]).ok).toBe(true)

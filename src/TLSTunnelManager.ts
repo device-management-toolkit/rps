@@ -9,12 +9,7 @@ import { Duplex } from 'node:stream'
 import type Server from 'ws'
 import ClientResponseMsg from './utils/ClientResponseMsg.js'
 import { AMT_ODCA_ROOT_CERTS } from './certs/amt-odca.js'
-import {
-  AMT_DICE_DEBUG_ROOT_CERTS,
-  AMT_DICE_DEBUG_SUBCA_CERTS,
-  AMT_DICE_ROOT_CERTS,
-  AMT_DICE_SUBCA_CERTS
-} from './certs/amt-dice.js'
+import { AMT_DICE_DEBUG_SUBCA_CERTS, AMT_DICE_SUBCA_CERTS } from './certs/amt-dice.js'
 import { Environment } from './utils/Environment.js'
 import Logger from './Logger.js'
 import { ensurePemCertificate } from './utils/certHelpers.js'
@@ -58,22 +53,22 @@ export interface TrustedAmtRoot {
   cert: crypto.X509Certificate
   /** True for a pre-production (debug) root. Such a root is only present when explicitly enabled. */
   debug: boolean
-  /** True for a DICE root (AMT 22+), whose chains must also contain the pinned Intel DICE SubCA. */
+  /** True for a DICE anchor (AMT 22+): the Intel DICE SubCA. Its chains must also have a CA at every issuer. */
   dice: boolean
 }
 
 /**
- * The roots an AMT chain may terminate at: the ODCA roots (AMT 21 and earlier) and the release DICE
- * roots (AMT 22+) always, and the DICE debug root only when `allowDiceDebugRoot` is set, for
+ * The trust anchors an AMT chain may end at: the ODCA roots (AMT 21 and earlier) and the production Intel DICE
+ * SubCA (AMT 22+) always, and the pre-production DICE SubCA only when `allowDiceDebugRoot` is set, for
  * pre-production hardware.
  */
 export function getTrustedAmtRoots(allowDiceDebugRoot: boolean): TrustedAmtRoot[] {
   const sources: { pems: string[]; debug: boolean; dice: boolean }[] = [
     { pems: AMT_ODCA_ROOT_CERTS, debug: false, dice: false },
-    { pems: AMT_DICE_ROOT_CERTS, debug: false, dice: true }
+    { pems: AMT_DICE_SUBCA_CERTS, debug: false, dice: true }
   ]
   if (allowDiceDebugRoot) {
-    sources.push({ pems: AMT_DICE_DEBUG_ROOT_CERTS, debug: true, dice: true })
+    sources.push({ pems: AMT_DICE_DEBUG_SUBCA_CERTS, debug: true, dice: true })
   }
   const roots: TrustedAmtRoot[] = []
   for (const { pems, debug, dice } of sources) {
@@ -92,23 +87,16 @@ function spkiDer(cert: crypto.X509Certificate): Buffer {
   return cert.publicKey.export({ type: 'spki', format: 'der' }) as Buffer
 }
 
+/** True when `cert` is `anchor`, or another certificate with the same key (the SubCAs are matched by key). */
+function hasSameKey(cert: crypto.X509Certificate, anchor: crypto.X509Certificate): boolean {
+  return spkiDer(cert).equals(spkiDer(anchor))
+}
+
 /**
- * Extra checks for a chain that ends at a DICE root, from Intel's "Verifying the ODCA Certificate Chain".
- * Returns the reason the chain is refused, or undefined when it passes.
- *
- * The DCP DICE root is not Intel's own, so a signature from it is not enough: the chain must contain Intel's
- * DICE SubCA (CAID:343_1), the certificate Intel names as the one to verify against for Nova Lake and later.
- * The release SubCA is required for the release root and the debug SubCA for the debug root. Every certificate
- * that issues another one must also be a CA, as in any other certificate chain verification.
+ * Extra check for a chain that ends at a DICE anchor: every certificate that issues another one must be a CA, as
+ * in any other certificate chain verification. Returns the reason the chain is refused, or undefined when it passes.
  */
-export function diceChainRefusal(chain: crypto.X509Certificate[], debug: boolean): string | undefined {
-  const pins = (debug ? AMT_DICE_DEBUG_SUBCA_CERTS : AMT_DICE_SUBCA_CERTS).map((pem) =>
-    spkiDer(new crypto.X509Certificate(pem))
-  )
-  if (!chain.some((cert) => pins.some((pin) => pin.equals(spkiDer(cert))))) {
-    const edition = debug ? 'debug ' : ''
-    return `chain is signed by the DCP DICE ${edition}root but does not contain the pinned Intel DICE ${edition}SubCA CAID:343_1`
-  }
+export function diceChainRefusal(chain: crypto.X509Certificate[]): string | undefined {
   for (let i = 1; i < chain.length; i++) {
     if (!chain[i].ca) {
       return `chain[${i}] issues a certificate but is not a CA certificate (basicConstraints CA:TRUE is missing)`
@@ -117,13 +105,7 @@ export function diceChainRefusal(chain: crypto.X509Certificate[], debug: boolean
   return undefined
 }
 
-function dicePolicySummary(refusal: string): string {
-  return refusal.includes('not a CA certificate')
-    ? 'an issuer is not a CA certificate'
-    : 'not issued by the Intel DICE SubCA'
-}
-
-/** Name and fingerprint of a trusted root, marking the debug root: the release and debug DICE roots share a subject. */
+/** Name and fingerprint of a trust anchor, marking the debug one: the release and debug DICE SubCAs share a subject. */
 function describeTrustedRoot({ cert, debug }: TrustedAmtRoot): string {
   const name = dnAttribute(cert.subject, 'CN')[0] ?? cert.subject.replace(/\n/g, ' ')
   return `${sanitizeForLog(name)} fp256=${cert.fingerprint256}${debug ? ' [DICE debug root]' : ''}`
@@ -696,10 +678,15 @@ export class TLSTunnelManager {
           // Try the next root.
         }
       }
+      // A device may also send the certificates above the SubCA, such as the DCP root. The chain is still
+      // anchored at the SubCA when it is in the chain, because every signature above was checked.
+      if (matched == null && dice && chain.some((cert) => hasSameKey(cert, root))) {
+        matched = `chain contains trusted AMT root (fp=${root.fingerprint256})`
+      }
       if (matched != null) {
-        const refusal = dice ? diceChainRefusal(chain, debug) : undefined
+        const refusal = dice ? diceChainRefusal(chain) : undefined
         if (refusal != null) {
-          return refuse(refusal, `${kind} chain verification failed: ${dicePolicySummary(refusal)}`)
+          return refuse(refusal, `${kind} chain verification failed: an issuer is not a CA certificate`)
         }
         if (isDiceChain(chain)) {
           for (const finding of checkDiceEditionAgainstRoot(chain, debug)) {
