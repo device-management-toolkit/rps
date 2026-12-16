@@ -17,6 +17,7 @@ import {
   isDiceChain,
   checkUpid,
   describeChain,
+  findRomCertificate,
   dnAttribute,
   sanitizeForLog
 } from './amtChainDiagnostics.js'
@@ -158,6 +159,92 @@ describe('amtChainDiagnostics', () => {
     })
   })
 
+  describe('the ROM certificate of a DICE chain', () => {
+    // The shape of an AMT 22 chain: the ROM certificate carries "IDevID" in its Common Name, not "ROM CA".
+    const diceChain = (leafCn: string, ...cns: string[]): crypto.X509Certificate[] => [
+        leafCn,
+        'CSME NVL SVN 01 AMT CA',
+        'CSME NVL SVN 01 Kernel CA',
+        ...(cns.length > 0 ? cns : [
+              'Intel DICE SubCA CAID:343_1 CSME NVL IDevID',
+              'Intel DICE SubCA CAID:343_1 CSME NVL_D DBG00021 NZ 0001',
+              'Intel DICE SubCA CAID:343_1 CSME NVL_D DBG00021',
+              'Intel DICE SubCA CAID:343_1'
+            ])
+      ].map((cn) => makeCert({ cn }, { cn: 'Issuer' }))
+
+    it('finds the ROM certificate by "IDevID" in its Common Name', () => {
+      const c = diceChain('AMT RCFG')
+      const rom = findRomCertificate(c)
+
+      expect(rom?.index).toBe(3)
+      expect(rom?.cert.raw.equals(c[3].raw)).toBe(true)
+    })
+
+    it('skips the leaf, whose Common Name also contains "IDevID" when UPID is enabled', () => {
+      const c = diceChain('iAMT CSME IDevID RCFG')
+
+      expect(findRomCertificate(c)?.index).toBe(3)
+    })
+
+    it('finds the ROM certificate wherever it is, not at a fixed position', () => {
+      const c = diceChain(
+        'AMT RCFG',
+        'Intel DICE SubCA CAID:343_1 CSME NVL_P PRQ0001',
+        'Intel DICE SubCA CAID:343_1 CSME NVL IDevID',
+        'Intel DICE SubCA CAID:343_1'
+      )
+
+      expect(findRomCertificate(c)?.index).toBe(4)
+    })
+
+    it('has no ROM certificate when no certificate after the leaf has "IDevID"', () => {
+      expect(
+        findRomCertificate(
+          diceChain('AMT RCFG', 'Intel DICE SubCA CAID:343_1 CSME NVL_P PRQ0001', 'Intel DICE SubCA CAID:343_1')
+        )
+      ).toBeUndefined()
+    })
+
+    it('still uses the 4th certificate for an ODCA chain', () => {
+      const c = chain('AMT RCFG')
+
+      expect(findRomCertificate(c)?.index).toBe(3)
+    })
+
+    it('reports UPID off for the "AMT RCFG" leaf and names the DICE edition check as the basis', () => {
+      const findings = checkUpid(diceChain('AMT RCFG'))
+
+      expect(findings).toHaveLength(1)
+      expect(findings[0].message).toContain('Intel UPID not enabled')
+      expect(findings[0].message).toContain('the DICE edition check')
+    })
+
+    it('reports UPID on and the value to bind, from the ROM certificate found by name', () => {
+      const c = diceChain('iAMT CSME IDevID RCFG')
+      const findings = checkUpid(c)
+
+      expect(findings[0].message).toContain('bind to the ROM DICE certificate')
+      const expected = crypto.createHash('sha256').update(c[3].raw).digest('hex').slice(0, 40)
+      expect(findings[1].message).toContain(expected)
+      expect(findings[1].message).toContain('SHA-256 of chain[3]')
+      expect(findings[1].level).toBe('debug')
+    })
+
+    it('warns when UPID is on but no ROM certificate can be found', () => {
+      const findings = checkUpid(
+        diceChain(
+          'iAMT CSME IDevID RCFG',
+          'Intel DICE SubCA CAID:343_1 CSME NVL_P PRQ0001',
+          'Intel DICE SubCA CAID:343_1'
+        )
+      )
+
+      expect(findings[1].level).toBe('warn')
+      expect(findings[1].message).toContain('"IDevID" in its Common Name')
+    })
+  })
+
   describe('checkProductionRomCertificate', () => {
     it.each(['ODCA 2 CSME P 0123', 'On Die CSME P 1'])('passes for issuer OU "%s"', (ou) => {
       const [finding] = checkProductionRomCertificate(chain('AMT RCFG', 'CSME ROM CA', ou))
@@ -258,12 +345,13 @@ describe('amtChainDiagnostics', () => {
         'Intel DICE SubCA CAID:343_1'
       ].map((cn) => makeCert({ cn }, { cn: 'Issuer' }))
 
-    it('gives a DICE chain the edition check, not the ODCA ROM checks', () => {
+    it('gives a DICE chain the UPID mode and the edition check, not the ODCA ROM checks', () => {
       const findings = checkAmtChain(diceChain())
 
-      expect(findings).toHaveLength(1)
-      expect(findings[0].message).toContain('DICE chain edition: production')
-      expect(findings.some((f) => f.message.includes('ROM CA') || f.message.includes('UPID'))).toBe(false)
+      expect(findings).toHaveLength(2)
+      expect(findings[0].message).toContain('Intel UPID not enabled')
+      expect(findings[1].message).toContain('DICE chain edition: production')
+      expect(findings.some((f) => f.message.includes('ROM CA') || f.message.startsWith('Production check'))).toBe(false)
     })
 
     it('bounds the issuer OU list in the production warning', () => {

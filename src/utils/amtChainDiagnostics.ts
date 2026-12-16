@@ -18,6 +18,8 @@ export interface ChainFinding {
 const LEAF_CN_UPID_DISABLED = 'AMT RCFG'
 const LEAF_CN_UPID_ENABLED = 'iAMT CSME IDevID RCFG'
 const ROM_CERT_INDEX = 3
+// The Common Name of the ROM certificate in a DICE chain, e.g. "Intel DICE SubCA CAID:343_1 CSME NVL IDevID".
+const ROM_CN_MARKER_DICE = 'IDevID'
 const PRODUCTION_OU_PREFIXES = ['ODCA 2 CSME P', 'On Die CSME P']
 // Accepted by rpc-go today, but without the trailing "P" they do not prove a production chain.
 const NON_PRODUCTION_OU_PREFIXES = ['ODCA 2 CSME', 'On Die CSME']
@@ -92,39 +94,61 @@ export function describeChain(chain: crypto.X509Certificate[]): string[] {
 }
 
 /**
+ * The ROM certificate of a chain and its position, or undefined when there is none.
+ * In an ODCA chain (AMT 21 and earlier) it is the 4th certificate. In a DICE chain (AMT 22+) its Common Name has a
+ * different form, "Intel DICE SubCA CAID:343_1 CSME NVL IDevID", so it is found by "IDevID" in the Common Name. The
+ * search starts after the leaf, whose Common Name also contains "IDevID" when UPID is enabled.
+ */
+export function findRomCertificate(
+  chain: crypto.X509Certificate[]
+): { cert: crypto.X509Certificate; index: number } | undefined {
+  if (isDiceChain(chain)) {
+    const index = chain.findIndex(
+      (cert, i) => i > 0 && dnAttribute(cert.subject, 'CN').some((cn) => cn.includes(ROM_CN_MARKER_DICE))
+    )
+    return index > 0 ? { cert: chain[index], index } : undefined
+  }
+  const cert = chain[ROM_CERT_INDEX]
+  return cert != null ? { cert, index: ROM_CERT_INDEX } : undefined
+}
+
+/**
  * Intel UPID. With UPID enabled the leaf Common Name is "iAMT CSME IDevID RCFG" and the device's UPID
- * binds to the ROM ODCA certificate; without it the leaf is "AMT RCFG" and there is nothing to bind.
+ * binds to the ROM certificate; without it the leaf is "AMT RCFG" and there is nothing to bind.
  * RPS is not given the UPID, so it can describe the mode and the value to bind, but cannot check it.
  */
 export function checkUpid(chain: crypto.X509Certificate[]): ChainFinding[] {
   if (chain.length === 0) return []
   const leafCn = sanitizeForLog(dnAttribute(chain[0].subject, 'CN')[0] ?? '')
   const findings: ChainFinding[] = []
+  const dice = isDiceChain(chain)
 
   if (leafCn === LEAF_CN_UPID_DISABLED) {
     findings.push({
       level: 'info',
-      message: `Intel UPID not enabled (leaf CN="${leafCn}"): no UPID binding to check, trust rests on the chain and the ROM ODCA checks`
+      message: `Intel UPID not enabled (leaf CN="${leafCn}"): no UPID binding to check, trust rests on the chain and ${dice ? 'the DICE edition check' : 'the ROM ODCA checks'}`
     })
   } else if (leafCn === LEAF_CN_UPID_ENABLED) {
     findings.push({
       level: 'info',
-      message: `Intel UPID enabled (leaf CN="${leafCn}"): the device UPID must bind to the ROM ODCA certificate`
+      message: `Intel UPID enabled (leaf CN="${leafCn}"): the device UPID must bind to the ROM ${dice ? 'DICE' : 'ODCA'} certificate`
     })
-    const rom = chain[ROM_CERT_INDEX]
+    const rom = findRomCertificate(chain)
     if (rom == null) {
       findings.push({
         level: 'warn',
-        message: `UPID binding cannot be evaluated: chain has ${chain.length} certificate(s), no ROM ODCA certificate at chain[${ROM_CERT_INDEX}]`
+        message: dice
+          ? `UPID binding cannot be evaluated: no certificate after the leaf has "${ROM_CN_MARKER_DICE}" in its Common Name (chain has ${chain.length} certificate(s))`
+          : `UPID binding cannot be evaluated: chain has ${chain.length} certificate(s), no ROM ODCA certificate at chain[${ROM_CERT_INDEX}]`
       })
     } else {
-      const hash = crypto.createHash('sha256').update(rom.raw).digest('hex')
+      const hash = crypto.createHash('sha256').update(rom.cert.raw).digest('hex')
       // The UPID is a platform identifier, so the value to bind is debug only.
       findings.push({
         level: 'debug',
         message:
           `UPID binding not verified by RPS (UPID is not sent to RPS); expected UPID HWSerialNum prefix ` +
-          `(first ${UPID_BINDING_PREFIX_LEN} bytes of SHA-256 of chain[${ROM_CERT_INDEX}]) = ${hash.slice(0, UPID_BINDING_PREFIX_LEN * 2)}`
+          `(first ${UPID_BINDING_PREFIX_LEN} bytes of SHA-256 of chain[${rom.index}]) = ${hash.slice(0, UPID_BINDING_PREFIX_LEN * 2)}`
       })
     }
   } else {
@@ -252,13 +276,14 @@ export function checkDiceEditionAgainstRoot(
 }
 
 /**
- * The findings to log for a chain. The UPID binding and the production check come from Intel's ODCA verification
- * guide and read the ROM ODCA certificate at a fixed position, which only an ODCA chain (AMT 21 and earlier) has.
- * A DICE chain is laid out differently, so it gets the DICE edition check instead.
+ * The findings to log for a chain. The production check comes from Intel's ODCA verification guide and reads the
+ * ROM ODCA certificate at a fixed position, which only an ODCA chain (AMT 21 and earlier) has, so a DICE chain gets
+ * the DICE edition check instead. The UPID mode applies to both: the UPID still binds to the ROM certificate, which
+ * a DICE chain carries under a different Common Name.
  */
 export function checkAmtChain(chain: crypto.X509Certificate[]): ChainFinding[] {
   if (isDiceChain(chain)) {
-    return checkDiceEdition(chain)
+    return [...checkUpid(chain), ...checkDiceEdition(chain)]
   }
   return [...checkUpid(chain), ...checkProductionRomCertificate(chain)]
 }
