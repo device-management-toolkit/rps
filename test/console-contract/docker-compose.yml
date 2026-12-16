@@ -1,0 +1,84 @@
+#*********************************************************************
+# Copyright (c) Intel Corporation 2026
+# SPDX-License-Identifier: Apache-2.0
+#*********************************************************************/
+# The stack for the Console contract test: PostgreSQL, Vault in dev mode and Console built from the
+# branch under test. run.sh starts it, runs `npm run test:contract` and removes it. Ports are bound to
+# 127.0.0.1 on non-default host ports; no data outlives the run (tmpfs, and `down -v`).
+name: rps-console-contract
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: consoledb
+      POSTGRES_USER: contract
+      POSTGRES_PASSWORD: contract
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U contract -d consoledb']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    ports:
+      - '127.0.0.1:${CONTRACT_POSTGRES_PORT:-55432}:5432'
+
+  vault:
+    image: hashicorp/vault:1.21
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: ${CONTRACT_VAULT_TOKEN:-contract-root-token}
+      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+    cap_add:
+      - IPC_LOCK
+    tmpfs:
+      - /vault/file
+      - /vault/logs
+    healthcheck:
+      test: ['CMD', 'vault', 'status', '-address=http://127.0.0.1:8200']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    ports:
+      - '127.0.0.1:${CONTRACT_VAULT_PORT:-58200}:8200'
+
+  console:
+    image: ${CONSOLE_IMAGE:?set CONSOLE_IMAGE to an image built from the Console branch under test}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      vault:
+        condition: service_healthy
+    environment:
+      GIN_MODE: release
+      APP_COMMON_NAME: localhost
+      # Console's contract test vector key (test only). Console writes it to Vault at
+      # {SECRETS_PATH}keys, field default-security-key, where RPS reads it.
+      APP_ENCRYPTION_KEY: Jf3Q2nXJ+GZzN1dbVQms0wbB4+i/5PjL
+      # Profiles that use a CIRA config are refused while CIRA is disabled.
+      APP_DISABLE_CIRA: 'false'
+      AUTH_DISABLED: 'true'
+      # Console's DELETE keeps the row, flagged, so a guid added again is restored (off by default in Console);
+      # the device identity and soft delete tests need it on.
+      APP_SOFT_DELETE_DEVICES: 'true'
+      DB_PROVIDER: postgres
+      DB_URL: postgres://contract:contract@postgres:5432/consoledb?sslmode=disable
+      SECRETS_ADDR: http://vault:8200
+      SECRETS_TOKEN: ${CONTRACT_VAULT_TOKEN:-contract-root-token}
+      # Dev-mode Vault mounts KV v2 at secret/; Console's paths carry the data/ segment themselves.
+      SECRETS_PATH: secret/data/
+      HTTP_HOST: 0.0.0.0
+      HTTP_PORT: '8181'
+      HTTP_TLS_ENABLED: 'false'
+      LOG_LEVEL: info
+      # A host whose Docker client config sets proxies passes them into the container; without these,
+      # Console would send its Vault calls through the proxy, log a warning and turn healthy with no key.
+      NO_PROXY: localhost,127.0.0.1,vault,postgres
+      no_proxy: localhost,127.0.0.1,vault,postgres
+    healthcheck:
+      test: ['CMD', '/app', '--health']
+      interval: 3s
+      timeout: 6s
+      retries: 40
+    ports:
+      - '127.0.0.1:${CONTRACT_CONSOLE_PORT:-58181}:8181'

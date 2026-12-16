@@ -10,6 +10,7 @@ import { PasswordHelper } from './utils/PasswordHelper.js'
 import { type CIRAConfig } from './models/RCS.Config.js'
 import { type IProfilesTable } from './interfaces/database/IProfilesDb.js'
 import { type ISecretManagerService, type TLSCredentials } from './interfaces/ISecretManagerService.js'
+import { Environment } from './utils/Environment.js'
 
 export class ProfileManager implements IProfileManager {
   private readonly amtConfigurations: IProfilesTable
@@ -84,7 +85,12 @@ export class ProfileManager implements IProfileManager {
           this.logger.error(`unable to create a random password for ${profile.profileName}`)
         }
       } else if (this.secretsManager) {
-        amtPassword = await this.secretsManager.getSecretFromKey(`profiles/${profileName}`, 'AMT_PASSWORD')
+        // The tenant of the profile just read, so the secret and the row can never disagree about it.
+        amtPassword = await this.secretsManager.getSecretFromKey(
+          `profiles/${profileName}`,
+          'AMT_PASSWORD',
+          profile.tenantId
+        )
       } else {
         if (profile.amtPassword) {
           amtPassword = profile.amtPassword
@@ -97,6 +103,10 @@ export class ProfileManager implements IProfileManager {
       this.logger.debug(`found amtPassword for profile ${profileName}`)
       return amtPassword
     } else {
+      if (Environment.Config.console_mode === true) {
+        // Console mode: never return null here; activation would hash the text "null" into the AMT password.
+        throw new Error(`unable to find amtPassword for profile ${profileName} in the Console database`)
+      }
       this.logger.error(`unable to find amtPassword for profile ${profileName}`)
     }
     return null
@@ -120,7 +130,11 @@ export class ProfileManager implements IProfileManager {
           this.logger.error(`unable to create MEBx random password for ${profile.profileName}`)
         }
       } else if (this.secretsManager) {
-        mebxPassword = await this.secretsManager.getSecretFromKey(`profiles/${profileName}`, 'MEBX_PASSWORD')
+        mebxPassword = await this.secretsManager.getSecretFromKey(
+          `profiles/${profileName}`,
+          'MEBX_PASSWORD',
+          profile.tenantId
+        )
       } else {
         if (profile.mebxPassword) {
           mebxPassword = profile.mebxPassword
@@ -133,6 +147,10 @@ export class ProfileManager implements IProfileManager {
       this.logger.debug(`found amtPassword for profile ${profileName}`)
       return mebxPassword
     } else {
+      if (Environment.Config.console_mode === true) {
+        // Console mode: activation asks for the MEBx password only for an ACM profile, where it is required.
+        throw new Error(`unable to find mebxPassword for profile ${profileName} in the Console database`)
+      }
       this.logger.error(`unable to find mebxPassword for profile ${profileName}`)
     }
     return null

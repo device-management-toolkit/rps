@@ -11,6 +11,7 @@ import { devices } from '../../devices.js'
 import got from 'got'
 import { Environment } from '../../utils/Environment.js'
 import { getHostInventory } from '../../utils/hostInventory.js'
+import { consoleDevices, toConsoleDeviceInfo } from '../../utils/consoleDevice.js'
 import { type HostInventory } from '../../models/RCS.Config.js'
 
 export interface DeviceInfo extends HostInventory {
@@ -53,6 +54,13 @@ export class SyncDeviceInfo {
   // MPS replaces deviceInfo wholesale on PATCH, so read what it holds first to avoid erasing what a
   // previous activation or sync stored (activation status and time, host inventory).
   getDeviceFromMPS = async ({ input }: { input: SyncDeviceInfoContext }): Promise<StoredDeviceInfo | null> => {
+    if (Environment.Config.console_mode === true) {
+      // Console mode: the deviceInfo of the row of the client's tenant; another tenant's row is no row.
+      const clientObj = devices[input.clientId]
+      const row = await (await consoleDevices()).getByGuid(clientObj.uuid ?? '')
+      if (row == null || row.tenantId !== (clientObj.ClientData?.tenantId ?? '')) return null
+      return row.deviceInfo as StoredDeviceInfo | null
+    }
     const clientObj = devices[input.clientId]
     // MPS answers with an empty body when the tenant does not match, so pass the tenant the client
     // connected with, as the activation and deactivation lookups do. The uuid is client input.
@@ -94,6 +102,13 @@ export class SyncDeviceInfo {
       ...Object.fromEntries(Object.entries(reported).filter(([, value]) => value !== undefined)),
       ...getHostInventory(input.deviceInfo, input.existingDeviceInfo),
       lastUpdated: new Date()
+    }
+    if (Environment.Config.console_mode === true) {
+      // Console mode: in Console's deviceInfo names, merged by the table over what the row holds, under the
+      // client's tenant. Fields Console does not declare (status, activatedAt, ...) are not carried.
+      const deviceInfo = toConsoleDeviceInfo(deviceinfo)
+      await (await consoleDevices()).update(clientObj.uuid ?? '', clientObj.ClientData?.tenantId ?? '', { deviceInfo })
+      return
     }
     const jsonData = {
       guid: clientObj.uuid,

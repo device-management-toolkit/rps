@@ -11,11 +11,13 @@ import { Configurator } from './Configurator.js'
 import { Environment } from './utils/Environment.js'
 import { type RPSConfig } from './models/index.js'
 import routes from './routes/index.js'
+import healthRouter from './routes/admin/health/index.js'
 import { MqttProvider } from './utils/MqttProvider.js'
 import { DbCreatorFactory } from './factories/DbCreatorFactory.js'
 import { backOff } from 'exponential-backoff'
 import { type ISecretManagerService } from './interfaces/ISecretManagerService.js'
 import { type IDB } from './interfaces/database/IDb.js'
+import { verifyConsoleSchema } from './data/console/tables/devices.js'
 import { WSEnterpriseAssistantListener } from './WSEnterpriseAssistantListener.js'
 import { existsSync, lstatSync, readdirSync } from 'node:fs'
 import { processServiceConfigs, waitForServiceManager } from './serviceManager.js'
@@ -87,20 +89,27 @@ export const startItUp = (): void => {
     return middleware
   }
 
+  // Hands the secrets manager and the DB to every /api/v1 request handler.
+  const injectProviders = async (
+    req: express.Request,
+    res: express.Response,
+    next: express.NextFunction
+  ): Promise<void> => {
+    if (configurator.secretsManager) {
+      ;(req as any).secretsManager = configurator.secretsManager
+    }
+    req.db = await dbFactory.getDb()
+    next()
+  }
+
   loadCustomMiddleware()
     .then((customMiddleware) => {
-      app.use(
-        '/api/v1',
-        async (req: express.Request, res: express.Response, next) => {
-          if (configurator.secretsManager) {
-            ;(req as any).secretsManager = configurator.secretsManager
-          }
-          req.db = await dbFactory.getDb()
-          next()
-        },
-        customMiddleware,
-        routes
-      )
+      if (Environment.Config.console_mode === true) {
+        // Console owns the admin API in console mode; RPS serves only its health check.
+        app.use('/api/v1/admin/health', injectProviders, customMiddleware, healthRouter)
+        return
+      }
+      app.use('/api/v1', injectProviders, customMiddleware, routes)
     })
     .catch((err) => {
       log.error('Error loading custom middleware')
@@ -114,6 +123,10 @@ export const startItUp = (): void => {
       .getDb()
       .then(async (db) => {
         await waitForDB(db)
+        if (Environment.Config.console_mode === true) {
+          // Fails startup when the database is not Console's, before anything listens.
+          await verifyConsoleSchema(db)
+        }
         await waitForSecretsManager(configurator.secretsManager)
       })
       .then(() => {
