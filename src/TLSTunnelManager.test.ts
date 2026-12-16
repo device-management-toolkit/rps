@@ -9,7 +9,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import Logger from './Logger.js'
 import { Environment } from './utils/Environment.js'
 import { AMT_ODCA_ROOT_CERTS } from './certs/amt-odca.js'
-import { AmtChainVerificationError, getTrustedAmtRoots, TLSTunnelManager } from './TLSTunnelManager.js'
+import {
+  AmtChainVerificationError,
+  diceChainRefusal,
+  getTrustedAmtRoots,
+  TLSTunnelManager
+} from './TLSTunnelManager.js'
 import { DEBUG_DEVICE_TOP_PEM, PUBLISHED_DICE_SUBCA_PEM } from './test/helper/diceCerts.js'
 
 const DEBUG_ROOT_FP = '24:F8:14:D4:F9:C1:8A:0A:B7:95:D4:49:71:18:30:DD:D2:C9:55:6F:D5:28:93:8D:A2:BD:FE:2C:C6:CC:41:9C'
@@ -229,5 +234,98 @@ describe('refusing a DICE chain', () => {
     expect(error).toBeInstanceOf(Error)
     expect(error.message).toBe('full reason')
     expect(error.summary).toBe('short summary')
+  })
+})
+
+describe('Intel DICE SubCA pin and CA constraints', () => {
+  const production = new crypto.X509Certificate(PUBLISHED_DICE_SUBCA_PEM)
+  const debugTop = new crypto.X509Certificate(DEBUG_DEVICE_TOP_PEM)
+  const original = Environment.Config
+
+  afterEach(() => {
+    Environment.Config = original
+  })
+
+  /** A self-signed certificate with the given basicConstraints, standing in for a certificate Intel did not issue. */
+  const selfSigned = (cn: string, isCa: boolean): crypto.X509Certificate => {
+    const keys = forge.pki.rsa.generateKeyPair(1024)
+    const cert = forge.pki.createCertificate()
+    cert.publicKey = keys.publicKey
+    cert.serialNumber = '01'
+    cert.validity.notBefore = new Date(Date.now() - 1000)
+    cert.validity.notAfter = new Date(Date.now() + 86400000)
+    const name = [{ name: 'commonName', value: cn }]
+    cert.setSubject(name)
+    cert.setIssuer(name)
+    cert.setExtensions([{ name: 'basicConstraints', cA: isCa }])
+    cert.sign(keys.privateKey, forge.md.sha256.create())
+    return new crypto.X509Certificate(forge.pki.certificateToPem(cert))
+  }
+
+  const verify = (allowDebugRoot: boolean, chain: crypto.X509Certificate[]): { ok: boolean; reason: string } => {
+    Environment.Config = { ...original, amt_dice_allow_debug_root: allowDebugRoot } as any
+    const manager: any = new TLSTunnelManager({} as any, 'client', true)
+    manager.peerChainDer = chain.map((cert) => cert.raw)
+    return manager.verifyAmtChainAgainstODCA({})
+  }
+
+  it('accepts a chain that contains the production SubCA for the release root', () => {
+    expect(diceChainRefusal([production], false)).toBeUndefined()
+    expect(verify(false, [production]).ok).toBe(true)
+  })
+
+  it('accepts a chain that contains the pre-production SubCA for the debug root', () => {
+    expect(diceChainRefusal([debugTop], true)).toBeUndefined()
+    expect(verify(true, [debugTop]).ok).toBe(true)
+  })
+
+  it('refuses a chain that is signed by the DCP root but does not contain the Intel DICE SubCA', () => {
+    const other = selfSigned('Some other DICE SubCA', true)
+
+    expect(diceChainRefusal([other], false)).toContain('does not contain the pinned Intel DICE SubCA CAID:343_1')
+    expect(diceChainRefusal([other], true)).toContain('does not contain the pinned Intel DICE debug SubCA CAID:343_1')
+  })
+
+  it('does not accept the pre-production SubCA for the release root, or the production SubCA for the debug root', () => {
+    expect(diceChainRefusal([debugTop], false)).toContain('pinned Intel DICE SubCA')
+    expect(diceChainRefusal([production], true)).toContain('pinned Intel DICE debug SubCA')
+  })
+
+  it('refuses a certificate that issues another one but is not a CA', () => {
+    const leaf = selfSigned('AMT RCFG', false)
+    const notCa = selfSigned('CSME NVL SVN 01 AMT CA', false)
+
+    expect(
+      diceChainRefusal(
+        [
+          leaf,
+          notCa,
+          production
+        ],
+        false
+      )
+    ).toBe('chain[1] issues a certificate but is not a CA certificate (basicConstraints CA:TRUE is missing)')
+  })
+
+  it('accepts issuers that are CAs, and a leaf that is not', () => {
+    const leaf = selfSigned('AMT RCFG', false)
+    const ca = selfSigned('CSME NVL SVN 01 AMT CA', true)
+
+    expect(
+      diceChainRefusal(
+        [
+          leaf,
+          ca,
+          production
+        ],
+        false
+      )
+    ).toBeUndefined()
+  })
+
+  it('does not apply to ODCA chains', () => {
+    const odcaRoot = new crypto.X509Certificate(AMT_ODCA_ROOT_CERTS[0])
+
+    expect(verify(false, [odcaRoot]).ok).toBe(true)
   })
 })

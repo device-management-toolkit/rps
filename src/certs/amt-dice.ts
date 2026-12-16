@@ -65,3 +65,62 @@ fy/M6jBMgUDEvnkq+4dM6vBbla4q2E+xo/911ayisivHAjEA42F7eeK35YfVJ5F6
 qvc09Cdx2fdB6R65jqma/VGARZc77zQ4vQ3NMdd937jGNqZQ
 -----END CERTIFICATE-----`
 ]
+
+/**
+ * The Intel DICE SubCA (CAID:343_1) that a production AMT 22+ chain must contain. Intel's "Verifying the ODCA
+ * Certificate Chain" names Intel_DICE_SubCA_CAID343_1_001.cer as the certificate to verify against for Nova Lake
+ * and later, so the DCP root alone is not enough: it also signs SubCAs that are not Intel's. Chains are matched on
+ * this certificate's public key, because the production and the debug SubCA share one subject.
+ * Source: https://tsci.intel.com/content/DICE/certs/Intel_DICE_SubCA_CAID343_1_001.cer, issued by the release root.
+ */
+export const AMT_DICE_SUBCA_CERTS: string[] = [
+  `-----BEGIN CERTIFICATE-----
+MIIDNTCCArygAwIBAgIBATAKBggqhkjOPQQDAzCBljELMAkGA1UEBhMCVVMxCzAJ
+BgNVBAgMAk9SMRIwEAYDVQQHDAlCZWF2ZXJ0b24xJzAlBgNVBAoMHkRpZ2l0YWwg
+Q29udGVudCBQcm90ZWN0aW9uIExMQzEbMBkGA1UECwwSd3d3LmRpZ2l0YWwtY3Au
+Y29tMSAwHgYDVQQDDBdEQ1AgRElDRSBHbG9iYWwgUm9vdCBDQTAeFw0yMzA4MzEw
+MDAwMDBaFw00ODA4MzEyMzU5NTlaMFQxGjAYBgNVBAoMEUludGVsIENvcnBvcmF0
+aW9uMRAwDgYDVQRhDAdQRU46MzQzMSQwIgYDVQQDDBtJbnRlbCBESUNFIFN1YkNB
+IENBSUQ6MzQzXzEwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAATjQ3CY+gXLKuqBtIps
+wyRnKElLktVr+oqOJG35e+HZok6OuMpAuubw9cWG5jJHxIzA1Evm1aFkLGPpUKN1
+96TlhHc7ZRr3PCRDnO7E/hArckzVsUqV3FVCPXqOt+zya0SjggEdMIIBGTAfBgNV
+HSMEGDAWgBTf2DOY0in/t0g+4JcBBPWEkX4k+DAdBgNVHQ4EFgQUg7+NYfGQGKhE
+Me577IacE8vGXBgwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAYYwYAYI
+KwYBBQUHAQEEVDBSMFAGCCsGAQUFBzAChkRodHRwczovL3RzY2kuaW50ZWwuY29t
+L2NvbnRlbnQvRElDRS9jZXJ0cy9EQ1BfRElDRV9HbG9iYWxfUm9vdENBLmNlcjBU
+BgNVHR8ETTBLMEmgR6BFhkNodHRwczovL3RzY2kuaW50ZWwuY29tL2NvbnRlbnQv
+RElDRS9jcmxzL0RDUF9ESUNFX0dsb2JhbF9Sb290Q0EuY3JsMAoGCCqGSM49BAMD
+A2cAMGQCMGGNmf8CeNB2S8oOMSdbG7OlqIXoTi6/ZPFzRosJdruS9ZVYxgGyDeqv
+DVNkj+vIIgIwDH4qB21sjnGMSETaNQ/QpnoYWpUy3PrVEadgevkPln6judOr77NB
+JBKbBt0vlSE6
+-----END CERTIFICATE-----`
+]
+
+/**
+ * The pre-production counterpart of AMT_DICE_SUBCA_CERTS, issued by the DICE debug root. A chain must contain it
+ * when it is accepted through the debug root (amt_dice_allow_debug_root). It has the same subject as the production
+ * SubCA and a different key.
+ * Source: captured from the TLS chain of an AMT 22 pre-production device.
+ */
+export const AMT_DICE_DEBUG_SUBCA_CERTS: string[] = [
+  `-----BEGIN CERTIFICATE-----
+MIIDNzCCArygAwIBAgIBATAKBggqhkjOPQQDAzCBljELMAkGA1UEBgwCVVMxCzAJ
+BgNVBAgMAk9SMRIwEAYDVQQHDAlCZWF2ZXJ0b24xJzAlBgNVBAoMHkRpZ2l0YWwg
+Q29udGVudCBQcm90ZWN0aW9uIExMQzEbMBkGA1UECwwSd3d3LmRpZ2l0YWwtY3Au
+Y29tMSAwHgYDVQQDDBdEQ1AgRElDRSBHbG9iYWwgUm9vdCBDQTAeFw0yNDAxMDEw
+MDAwMDBaFw00ODA4MzEyMzU5NTlaMFQxGjAYBgNVBAoMEUludGVsIENvcnBvcmF0
+aW9uMRAwDgYDVQRhDAdQRU46MzQzMSQwIgYDVQQDDBtJbnRlbCBESUNFIFN1YkNB
+IENBSUQ6MzQzXzEwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAAS5mN4nMrao/gYQP4Yc
+DdLbFkz87KSlUUgC+ljKzQuO47PBwPNUg8nPAjhcIqZQ5TVcu7vhiB9ra7t7GYKg
+551jJXOI703dQpzKxkNpeT9rB/YqA4eQOh3Wbp34BJ9PI/CjggEdMIIBGTAfBgNV
+HSMEGDAWgBTrV9NFxmGIgxuOY50qzBnGLthqWjAdBgNVHQ4EFgQUY83sCkvsfH5y
+OAeQNwkuHkaPq7wwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAYYwYAYI
+KwYBBQUHAQEEVDBSMFAGCCsGAQUFBzAChkRodHRwczovL3RzREUuaW50ZWwuY29t
+L2NvbnRlbnQvRElDRS9jZXJ0cy9EQ1BfRElDRV9HbG9iYWxfUm9vdENBLmNlcjBU
+BgNVHR8ETTBLMEmgR6BFhkNodHRwczovL3RzREUuaW50ZWwuY29tL2NvbnRlbnQv
+RElDRS9jcmxzL0RDUF9ESUNFX0dsb2JhbF9Sb290Q0EuY3JsMAoGCCqGSM49BAMD
+A2kAMGYCMQDEtsyoAEpuEJIUASNM5DKJNdzwUJWKL7WMJJS+aiNzS7bcDlmd8rpM
+1ZcULyPffz8CMQCEfNRvwXqVvlARYjvGZejFSElL469RLcw6eM9HiJc5S6AAchsx
+iH4aKkd9weMJhBY=
+-----END CERTIFICATE-----`
+]
