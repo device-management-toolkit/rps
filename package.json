@@ -41,6 +41,8 @@
     "start": "tsc && node ./dist/Index.js",
     "test": "vitest run --coverage",
     "test:watch": "vitest",
+    "test:contract": "vitest run --config vitest.contract.config.ts",
+    "typecheck:contract": "tsc --project tsconfig.contract.json",
     "test:ci": "vitest run --coverage --reporter=default --reporter=junit --reporter=github-actions --outputFile.junit=./junit.xml",
     "watch": "nodemon -e ts -w ./src -x npm run start",
     "lint": "eslint .",

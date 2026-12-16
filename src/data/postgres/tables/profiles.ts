@@ -20,6 +20,23 @@ import Logger from '../../../Logger.js'
 import { RPSError } from '../../../utils/RPSError.js'
 import type PostgresDb from '../index.js'
 import { PostgresErr } from '../errors.js'
+import { Environment } from '../../../utils/Environment.js'
+
+// Console's text tags (joined with ", ") become a list (RPS's own text[] and NULL pass through untouched), and with
+// console_mode on, the '' Console writes for an unset user consent or TLS signing authority reads as unset (null).
+function fromProfileRow(row: AMTConfiguration): AMTConfiguration {
+  if (typeof row.tags === 'string') {
+    row.tags = (row.tags as string)
+      .split(',')
+      .map((tag) => tag.trim())
+      .filter((tag) => tag !== '')
+  }
+  if (Environment.Config.console_mode === true) {
+    if ((row.userConsent as string) === '') row.userConsent = null
+    if ((row.tlsSigningAuthority as string) === '') row.tlsSigningAuthority = null
+  }
+  return row
+}
 
 export class ProfilesTable implements IProfilesTable {
   db: PostgresDb
@@ -172,7 +189,7 @@ export class ProfilesTable implements IProfilesTable {
       [profileName, tenantId]
     )
 
-    return results.rows.length > 0 ? results.rows[0] : null
+    return results.rows.length > 0 ? fromProfileRow(results.rows[0]) : null
   }
 
   /**

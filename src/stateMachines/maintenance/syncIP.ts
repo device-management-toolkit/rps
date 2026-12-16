@@ -19,6 +19,9 @@ import Logger from '../../Logger.js'
 import { UNEXPECTED_PARSE_ERROR } from '../../utils/constants.js'
 import { invokeWsmanCall } from '../common.js'
 import { Error as ErrorStateMachine } from './../error.js'
+import { consoleDevices, deviceIPv4Address } from '../../utils/consoleDevice.js'
+import { Environment } from '../../utils/Environment.js'
+import { devices } from '../../devices.js'
 
 export interface EthernetPortSettingsPullResponse {
   Envelope: {
@@ -76,6 +79,15 @@ class PullData {
 
 export const amt = new AMT.Messages()
 const logger = new Logger('syncIP')
+
+// The IPv4 address the put gave the device: the target address on a static (non-DHCP) wired port. A DHCP
+// port gets no address from the put, so there is none.
+function staticAddressSet(context: SyncIPContext): string | undefined {
+  if (context.wiredSettings == null || context.wiredSettings.DHCPEnabled === true) {
+    return undefined
+  }
+  return deviceIPv4Address({ IPAddress: context.targetIPConfig?.ipAddress }, undefined)
+}
 
 export class SyncIP {
   enumerateEthernetPortSettings = async ({ input }: { input: SyncIPContext }): Promise<EnumerationContext> => {
@@ -168,6 +180,16 @@ export class SyncIP {
     return input.targetIPConfig!.ipAddress
   }
 
+  // Console mode: Console connects to the address in the row's hostname column, so the static address the
+  // device just took goes there, under the request's tenant. A missing row is not created (update throws). A DHCP
+  // port gets no address from the put: nothing is written.
+  saveToConsole = async ({ input }: { input: SyncIPContext }): Promise<void> => {
+    const clientObj = devices[input.clientId]
+    const hostname = staticAddressSet(input)
+    if (hostname == null) return
+    await (await consoleDevices()).update(clientObj.uuid ?? '', clientObj.ClientData?.tenantId ?? '', { hostname })
+  }
+
   error: ErrorStateMachine = new ErrorStateMachine()
   machine = setup({
     types: {} as {
@@ -180,6 +202,7 @@ export class SyncIP {
       enumerateEthernetPortSettings: fromPromise(this.enumerateEthernetPortSettings),
       pullEthernetPortSettings: fromPromise(this.pullEthernetPortSettings),
       putEthernetPortSettings: fromPromise(this.putEthernetPortSettings),
+      saveToConsole: fromPromise(this.saveToConsole),
       error: this.error.machine
     },
     actions: {
@@ -187,6 +210,7 @@ export class SyncIP {
       resetParseErrorCount: assign({ parseErrorCount: 0 })
     },
     guards: {
+      savesToConsole: () => Environment.Config.console_mode === true,
       checkIPAddress: ({ context, event }) =>
         event.targetIPConfig?.ipAddress != null && event.targetIPConfig?.ipAddress !== '',
       shouldRetryOnParseError: ({ context, event }) =>
@@ -312,14 +336,40 @@ export class SyncIP {
           id: 'put-ethernet-port-settings',
           src: 'putEthernetPortSettings',
           input: ({ context }) => context,
-          onDone: {
-            actions: assign({ statusMessage: ({ event }) => event.output }),
-            target: 'SUCCESS'
-          },
+          onDone: [
+            {
+              guard: 'savesToConsole',
+              actions: assign({ statusMessage: ({ event }) => event.output }),
+              target: 'SAVE_TO_CONSOLE'
+            },
+            {
+              actions: assign({ statusMessage: ({ event }) => event.output }),
+              target: 'SUCCESS'
+            }
+          ],
           onError: {
             actions: assign(
               failAt('PUT_ETHERNET_PORT_SETTINGS', 'Maintenance', {
                 message: ({ event }) => coalesceMessage('at PUT_ETHERNET_PORT_SETTINGS', event.error),
+                error: ({ event }) => event.error
+              })
+            ),
+            target: 'FAILED'
+          }
+        }
+      },
+      // Console mode only: a failed write fails the task, as the host-name sync's SAVE_TO_MPS does.
+      SAVE_TO_CONSOLE: {
+        invoke: {
+          id: 'save-to-console',
+          src: 'saveToConsole',
+          input: ({ context }) => context,
+          onDone: { target: 'SUCCESS' },
+          onError: {
+            actions: assign(
+              failAt('SAVE_TO_CONSOLE', 'Maintenance', {
+                code: 'RPS_MPS_SAVE_DEVICE_FAILED',
+                message: ({ event }) => coalesceMessage('at SAVE_TO_CONSOLE', event.error),
                 error: ({ event }) => event.error
               })
             ),

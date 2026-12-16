@@ -12,8 +12,9 @@ export class SecretManagerCreatorFactory {
 
   async getSecretManager(logger: ILogger): Promise<ISecretManagerService> {
     if (SecretManagerCreatorFactory.instance == null) {
+      const provider = Environment.Config.console_mode === true ? 'console' : Environment.Config.secrets_provider
       const { default: Provider }: { default: new (logger: ILogger) => ISecretManagerService } = await import(
-        `../secrets/${Environment.Config.secrets_provider}/index.js`
+        `../secrets/${provider}/index.js`
       )
 
       SecretManagerCreatorFactory.instance = new Provider(logger)

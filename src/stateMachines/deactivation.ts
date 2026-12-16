@@ -13,6 +13,7 @@ import { Environment } from '../utils/Environment.js'
 import { devices } from '../devices.js'
 import { Error } from './error.js'
 import got, { type Got } from 'got'
+import { consoleDevices } from '../utils/consoleDevice.js'
 import {
   type CommonContext,
   failAt,
@@ -55,8 +56,13 @@ export class Deactivation {
   removeDeviceFromSecretProvider = async ({ input }: { input: DeactivationContext }): Promise<boolean> =>
     await this.configurator.secretsManager.deleteSecretAtPath(`devices/${devices[input.clientId].uuid}`)
 
-  removeDeviceFromMPS = async ({ input }: { input: DeactivationContext }): Promise<any> =>
-    await mpsRequest(input.clientId, (options) =>
+  removeDeviceFromMPS = async ({ input }: { input: DeactivationContext }): Promise<any> => {
+    if (Environment.Config.console_mode === true) {
+      // Console mode: delete the device row of this tenant. No row to delete resolves, which ends
+      // in UNPROVISIONED with no status note, as the 404 from MPS does today.
+      return await (await consoleDevices()).delete(devices[input.clientId].uuid ?? '', input.tenantId ?? '')
+    }
+    return await mpsRequest(input.clientId, (options) =>
       got(
         `${Environment.Config.mps_server}/api/v1/devices/${devices[input.clientId].uuid}?tenantId=${input.tenantId}`,
         {
@@ -65,6 +71,7 @@ export class Deactivation {
         }
       )
     )
+  }
 
   sendMessageToDevice = ({ context }: { context: DeactivationContext }): void => {
     const { clientId, status } = context

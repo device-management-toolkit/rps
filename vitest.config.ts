@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  **********************************************************************/
 
-import { defineConfig, type Plugin } from 'vitest/config'
+import { configDefaults, defineConfig, type Plugin } from 'vitest/config'
 
 const isCI = !!process.env.CI
 
@@ -34,9 +34,8 @@ function injectViteIgnoreForTests(): Plugin {
     },
     {
       fileSuffix: 'src/factories/SecretManagerCreatorFactory.ts',
-      find: 'await import(\n        `../secrets/${Environment.Config.secrets_provider}/index.js`\n      )',
-      replace:
-        'await import(\n        /* @vite-ignore */\n        `../secrets/${Environment.Config.secrets_provider}/index.js`\n      )'
+      find: 'await import(\n        `../secrets/${provider}/index.js`\n      )',
+      replace: 'await import(\n        /* @vite-ignore */\n        `../secrets/${provider}/index.js`\n      )'
     },
     {
       fileSuffix: 'src/Index.ts',
@@ -70,6 +69,8 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     include: ['src/**/*.test.ts'],
+    // The Console contract tests need a running stack; they run only through vitest.contract.config.ts.
+    exclude: [...configDefaults.exclude, 'test/console-contract/**'],
     // Mirror jest's moduleDirectories: ['node_modules', 'src']
     // Vitest uses Vite resolution; tests import via explicit relative paths,
     // so no alias remapping is required for the current test suite.

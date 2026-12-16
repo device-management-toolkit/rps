@@ -124,6 +124,7 @@ export interface RPSConfig {
   amt_tls_tunnel_persistent?: boolean
   amt_dice_allow_debug_root?: boolean
   prevent_orphaned_devices?: boolean
+  console_mode?: boolean
 }
 export enum AMTRedirectionServiceEnabledStates {
   DISABLED = 32768,
