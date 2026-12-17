@@ -4,12 +4,12 @@
  **********************************************************************/
 
 import { type AMT } from '@device-management-toolkit/wsman-messages'
-import { assign, fromPromise, setup } from 'xstate'
+import { assign, fromPromise, sendTo, setup } from 'xstate'
 import { CertManager } from '../certManager.js'
 import { Configurator } from '../Configurator.js'
 import Logger from '../Logger.js'
 import got from 'got'
-import { UNEXPECTED_PARSE_ERROR } from '../utils/constants.js'
+import { UNEXPECTED_PARSE_ERROR, hasStatusCode } from '../utils/constants.js'
 import { type CIRAConfig, ClientAction } from '../models/RCS.Config.js'
 import { NodeForge } from '../NodeForge.js'
 import { DbCreatorFactory } from '../factories/DbCreatorFactory.js'
@@ -316,7 +316,8 @@ export class CIRAConfiguration {
       getMPSPassword: fromPromise(this.getMPSPassword),
       getCIRAConfig: fromPromise(this.getCIRAConfig),
       saveDeviceToMPS: fromPromise(this.saveDeviceToMPS),
-      saveMPSPasswordToSecretProvider: fromPromise(this.saveMPSPasswordToSecretProvider)
+      saveMPSPasswordToSecretProvider: fromPromise(this.saveMPSPasswordToSecretProvider),
+      error: this.error.machine
     },
     guards: {
       userInitiatedConnectionServiceSuccessful: ({ event }) =>
@@ -480,19 +481,46 @@ export class CIRAConfiguration {
           }),
           id: 'add-trusted-root-certificate',
           onDone: {
-            actions: assign({ message: ({ event }) => event.output }),
+            actions: [assign({ message: ({ event }) => event.output, failure: undefined }), 'Reset Unauth Count'],
             target: 'SAVE_MPS_PASSWORD_TO_SECRET_PROVIDER'
           },
-          onError: {
-            actions: assign(
-              failAt('ADD_TRUSTED_ROOT_CERTIFICATE', 'CIRAConnection', {
-                message: 'Failed to add trusted root certificate',
-                assignTo: 'statusMessage',
-                error: ({ event }) => event.error
-              })
-            ),
-            target: 'FAILURE'
-          }
+          onError: [
+            {
+              guard: ({ event }) => hasStatusCode(event.error) && event.error.statusCode === 401,
+              actions: assign(({ context, event }) => ({
+                message: event.error,
+                ...failAt('ADD_TRUSTED_ROOT_CERTIFICATE', 'CIRAConnection', {
+                  message: 'Failed to add trusted root certificate',
+                  assignTo: 'statusMessage',
+                  error: () => event.error
+                })({ context, event })
+              })),
+              target: 'CERTIFICATE_AUTH_ERROR'
+            },
+            {
+              actions: assign(
+                failAt('ADD_TRUSTED_ROOT_CERTIFICATE', 'CIRAConnection', {
+                  message: 'Failed to add trusted root certificate',
+                  assignTo: 'statusMessage',
+                  error: ({ event }) => event.error
+                })
+              ),
+              target: 'FAILURE'
+            }
+          ]
+        }
+      },
+      CERTIFICATE_AUTH_ERROR: {
+        entry: sendTo('error-machine', { type: 'PARSE' }),
+        invoke: {
+          src: 'error',
+          id: 'error-machine',
+          input: ({ context }) => ({ message: context.message, clientId: context.clientId }),
+          onDone: 'ADD_TRUSTED_ROOT_CERTIFICATE',
+          onError: 'FAILURE'
+        },
+        on: {
+          ONFAILED: { target: 'FAILURE' }
         }
       },
       SAVE_MPS_PASSWORD_TO_SECRET_PROVIDER: {
