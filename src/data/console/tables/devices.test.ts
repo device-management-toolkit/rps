@@ -363,10 +363,26 @@ describe('console devices table', () => {
         'discovered',
         'lastupdated',
         'mpspassword',
-        'password'
+        'password',
+        'username'
       ])
       expect(decrypt(set.password)).toBe('AmtP@ss1')
       expect(decrypt(set.mpspassword)).toBe('MpsP@ss1')
+    })
+
+    // Console creates the row of a discovered device without a username, and signs in to AMT with the stored one.
+    it('gives a row Console created for a discovered device the AMT username with the AMT password', async () => {
+      useClient({ stored: { tenantid: '', deviceinfo: '{"discovered":true}' } })
+      await table.upsert({ guid: GUID, tenantId: '', credentials: { AMT_PASSWORD: 'AmtP@ss1' } })
+      const [sql, params] = writeCall(client)
+      expect(setValues(sql, params)).toMatchObject({ username: 'admin', discovered: false })
+    })
+
+    it('leaves the username of an existing row alone when no AMT password is given', async () => {
+      useClient({ stored: { tenantid: '', deviceinfo: '' } })
+      await table.upsert({ guid: GUID, tenantId: '', credentials: { MPS_PASSWORD: 'MpsP@ss1' } })
+      const [sql, params] = writeCall(client)
+      expect(setValues(sql, params)).not.toHaveProperty('username')
     })
 
     it('never sets the columns Console and its CIRA server own', async () => {
@@ -629,8 +645,10 @@ describe('console devices table', () => {
         'password',
         'pendingmebxpassword',
         'pendingpassword',
-        'tlsissuedcert'
+        'tlsissuedcert',
+        'username'
       ])
+      expect(set.username).toBe('admin')
       expect(decrypt(set.password)).toBe('AmtP@ss1')
       expect(decrypt(set.mpspassword)).toBe('MpsP@ss1')
       expect(decrypt(set.mebxpassword)).toBe('MebxP@ss1')
@@ -645,6 +663,7 @@ describe('console devices table', () => {
       const [sql, params] = writeCall(client)
       const set = setValues(sql, params)
       expect(decrypt(set.password)).toBe('')
+      expect(set).not.toHaveProperty('username')
       expect(set).toMatchObject({
         mpspassword: null,
         mebxpassword: null,
