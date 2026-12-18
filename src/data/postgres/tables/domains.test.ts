@@ -146,6 +146,10 @@ describe('domains tests', () => {
     test('Should match the domain suffix without regard to case', async () => {
       querySpy.mockResolvedValueOnce({ rows: [amtDomain], command: '', fields: null, rowCount: 1, oid: 0 })
       await domainsTable.getDomainByDomainSuffix('VproDemo.com')
+      expect(querySpy).toHaveBeenCalledWith(expect.stringContaining('ORDER BY (domain_suffix = $1) DESC'), [
+        'VproDemo.com',
+        ''
+      ])
       expect(querySpy).toHaveBeenCalledWith(expect.stringContaining('LOWER(domain_suffix) = LOWER($1)'), [
         'VproDemo.com',
         ''
