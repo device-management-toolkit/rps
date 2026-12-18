@@ -96,7 +96,7 @@ export class DomainsTable implements IDomainsTable {
       tenant_id as "tenantId",
       xmin as "version"
     FROM domains 
-    WHERE domain_suffix = $1 and tenant_id = $2`,
+    WHERE LOWER(domain_suffix) = LOWER($1) and tenant_id = $2`,
       [domainSuffix, tenantId]
     )
 
