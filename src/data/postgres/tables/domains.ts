@@ -96,10 +96,14 @@ export class DomainsTable implements IDomainsTable {
       tenant_id as "tenantId",
       xmin as "version"
     FROM domains 
-    WHERE LOWER(domain_suffix) = LOWER($1) and tenant_id = $2
-    ORDER BY (domain_suffix = $1) DESC, (domain_suffix = LOWER($1)) DESC, name
+    WHERE domain_suffix IN ($1, $3) and tenant_id = $2
+    ORDER BY (domain_suffix = $1) DESC
     LIMIT 1`,
-      [domainSuffix, tenantId]
+      [
+        domainSuffix,
+        tenantId,
+        domainSuffix.toLowerCase()
+      ]
     )
 
     if (results?.rowCount) {
