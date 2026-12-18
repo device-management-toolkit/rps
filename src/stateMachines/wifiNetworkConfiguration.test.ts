@@ -19,6 +19,12 @@ import { AMT, CIM } from '@device-management-toolkit/wsman-messages'
 
 import { vi } from 'vitest'
 import { HttpResponseError, coalesceMessage, isDigestRealmValid } from './common.js'
+import { settleConfiguratorImports } from '../test/helper/settleConfiguratorImports.js'
+import { ConsoleDecryptError } from '../utils/consoleCrypto.js'
+import { RPSError } from '../utils/RPSError.js'
+import Logger from '../Logger.js'
+import { DbCreatorFactory } from '../factories/DbCreatorFactory.js'
+import ConsoleSecretManagerService from '../secrets/console/index.js'
 
 const invokeWsmanCallSpy = vi.hoisted(() => vi.fn<any>())
 const invokeEnterpriseAssistantCallSpy = vi.hoisted(() => vi.fn<any>())
@@ -50,6 +56,8 @@ const { WiFiConfiguration } = await import('./wifiNetworkConfiguration.js')
 
 const clientId = randomUUID()
 Environment.Config = config
+const rpsConfig = config
+afterAll(settleConfiguratorImports)
 describe('WiFi Network Configuration', () => {
   let config: MachineImplementationsSimplified<WiFiConfigContext, WiFiConfigEvent>
   let currentStateIndex: number
@@ -1371,6 +1379,161 @@ describe('WiFi Network Configuration', () => {
       expect(getPSKPassphraseSpy).toHaveBeenCalled()
       expect(getByNameSpy).toHaveBeenCalled()
       expect(getIEEE8021xProfileByNameSpy).toHaveBeenCalled()
+    })
+  })
+
+  describe('Wi-Fi passphrase source', () => {
+    const pskProfile = (overrides: Record<string, unknown> = {}): any => ({
+      profileName: 'home',
+      authenticationMethod: 6,
+      encryptionMethod: 4,
+      ssid: 'test',
+      pskPassphrase: 'row-passphrase',
+      linkPolicy: [14, 16],
+      tenantId: '',
+      ...overrides
+    })
+    let getByName: ReturnType<typeof vi.fn>
+    let getSecretAtPath: ReturnType<typeof vi.fn>
+
+    beforeEach(() => {
+      getByName = vi.fn()
+      getSecretAtPath = vi.fn().mockResolvedValue({ PSK_PASSPHRASE: 'vault-passphrase' })
+      wifiConfiguration.dbFactory = {
+        getDb: async () => ({ wirelessProfiles: { getByName }, ieee8021xProfiles: { getByName: vi.fn() } })
+      } as any
+      wifiConfiguration.configurator.secretsManager = { getSecretAtPath } as any
+    })
+    afterEach(() => {
+      Environment.Config = rpsConfig
+    })
+
+    test('reads the passphrase from Wireless/<name> with console_mode off, passing the tenant on', async () => {
+      Environment.Config = { ...rpsConfig, console_mode: false }
+      getByName.mockResolvedValue(pskProfile({ pskPassphrase: undefined, tenantId: 't1' }))
+      await wifiConfiguration.getWifiProfile({ input: context })
+      expect(getSecretAtPath).toHaveBeenCalledWith('Wireless/home', 't1')
+      expect(context.wifiProfile.pskPassphrase).toBe('vault-passphrase')
+    })
+
+    // The console provider answers the decrypted passphrase, null for 802.1x, and fails for a PSK config without
+    // one (src/secrets/console/index.test.ts); the row's passphrase column (ciphertext) is always replaced.
+    describe('with console_mode on', () => {
+      let quietErrors: ReturnType<typeof vi.spyOn> | undefined
+      beforeEach(() => {
+        Environment.Config = { ...rpsConfig, console_mode: true }
+      })
+      afterEach(() => {
+        quietErrors?.mockRestore()
+        quietErrors = undefined
+      })
+
+      test("reads the passphrase through the secrets provider with the wireless config's tenant", async () => {
+        getByName.mockResolvedValue(pskProfile({ pskPassphrase: 'row-ciphertext', tenantId: 't1' }))
+        await wifiConfiguration.getWifiProfile({ input: context })
+        expect(getSecretAtPath).toHaveBeenCalledWith('Wireless/home', 't1')
+        expect(context.wifiProfile.pskPassphrase).toBe('vault-passphrase')
+      })
+
+      test.each([5, 7])('takes no passphrase for 802.1x authentication method %d', async (authenticationMethod) => {
+        getSecretAtPath.mockResolvedValue({ PSK_PASSPHRASE: null })
+        getByName.mockResolvedValue(
+          pskProfile({ authenticationMethod, pskPassphrase: 'row-ciphertext', ieee8021xProfileName: 'test' })
+        )
+        await wifiConfiguration.getWifiProfile({ input: context })
+        expect(context.wifiProfile.pskPassphrase).toBeNull()
+      })
+
+      test.each([
+        ['no PSK passphrase', new RPSError('Wireless profile home has no PSK passphrase in the Console database')],
+        ['a passphrase that does not decrypt', new ConsoleDecryptError()]
+      ])(
+        'never sends a passphrase to AMT when the provider fails for %s',
+        (_name, failure) =>
+          new Promise<void>((resolve, reject) => {
+            // The FAILED state logs the structured failure; keep that expected line out of the test output.
+            quietErrors = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {})
+            getByName.mockResolvedValue(pskProfile({ pskPassphrase: 'row-ciphertext' }))
+            getSecretAtPath.mockRejectedValue(failure)
+            const addWiFiSettingsSpy = vi.spyOn(context.amt.WiFiPortConfigurationService, 'AddWiFiSettings')
+            config.guards!.is8021xProfileAssociated = () => false
+            config.actors!.getWifiProfile = fromPromise(
+              async ({ input }) => await wifiConfiguration.getWifiProfile({ input: input as any })
+            )
+            config.actors!.addWifiConfigs = fromPromise(
+              async ({ input }) => await wifiConfiguration.addWifiConfigs({ input: input as any })
+            )
+            const service = createTrackedActor(wifiConfiguration.machine.provide(config), { input: context })
+            service.subscribe({
+              next: (state) => {
+                if (!state.matches('FAILED')) return
+                try {
+                  expect(addWiFiSettingsSpy).not.toHaveBeenCalled()
+                  expect(devices[clientId].status.Components?.WirelessNetwork).toMatchObject({
+                    Result: 'Failure',
+                    Step: 'GET_WIFI_PROFILE'
+                  })
+                  resolve()
+                } catch (err) {
+                  reject(err)
+                }
+              },
+              error: (err) => {
+                reject(err)
+              }
+            })
+            service.start()
+            service.send({ type: 'WIFICONFIG', clientId } as any)
+          })
+      )
+
+      // m2: the wireless row is gone for this tenant by the time the real console provider reads it. The step
+      // must fail; the row's ciphertext read a moment before must never reach an AddWiFiSettings message.
+      test('fails the step and builds no AddWiFiSettings message when the provider finds no row', () =>
+        new Promise<void>((resolve, reject) => {
+          quietErrors = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {})
+          const getDb = vi.spyOn(DbCreatorFactory.prototype, 'getDb').mockResolvedValue({
+            wirelessProfiles: { getByName: async () => null }
+          } as any)
+          wifiConfiguration.configurator.secretsManager = new ConsoleSecretManagerService(new Logger('test'))
+          getByName.mockResolvedValue(pskProfile({ pskPassphrase: 'row-ciphertext', tenantId: 't1' }))
+          const addWiFiSettingsSpy = vi
+            .spyOn(context.amt.WiFiPortConfigurationService, 'AddWiFiSettings')
+            .mockImplementation((settings: any) => {
+              reject(new Error(`AddWiFiSettings was built with passphrase ${settings?.PSKPassPhrase}`))
+              return ''
+            })
+          config.guards!.is8021xProfileAssociated = () => false
+          config.actors!.getWifiProfile = fromPromise(
+            async ({ input }) => await wifiConfiguration.getWifiProfile({ input: input as any })
+          )
+          config.actors!.addWifiConfigs = fromPromise(
+            async ({ input }) => await wifiConfiguration.addWifiConfigs({ input: input as any })
+          )
+          const service = createTrackedActor(wifiConfiguration.machine.provide(config), { input: context })
+          service.subscribe({
+            next: (state) => {
+              if (!state.matches('FAILED')) return
+              try {
+                expect(addWiFiSettingsSpy).not.toHaveBeenCalled()
+                expect(devices[clientId].status.Components?.WirelessNetwork).toMatchObject({
+                  Result: 'Failure',
+                  Step: 'GET_WIFI_PROFILE'
+                })
+                resolve()
+              } catch (err) {
+                reject(err)
+              } finally {
+                getDb.mockRestore()
+              }
+            },
+            error: (err) => {
+              reject(err)
+            }
+          })
+          service.start()
+          service.send({ type: 'WIFICONFIG', clientId } as any)
+        }))
     })
   })
 

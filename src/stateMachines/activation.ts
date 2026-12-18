@@ -64,6 +64,15 @@ import {
 } from '../utils/amtCertificatePolicy.js'
 import crypto from 'node:crypto'
 import { canReuseTlsIdentity, getTlsTrustMaterial } from './tlsReuse.js'
+import {
+  consoleDevices,
+  consoleTenant,
+  consoleTlsFlags,
+  deviceIPv4Address,
+  finalCurrentMode,
+  isActivatedMode,
+  toConsoleDeviceInfo
+} from '../utils/consoleDevice.js'
 
 interface TlsProbeSnapshot {
   settings: AMT.Models.TLSSettingData[]
@@ -118,6 +127,16 @@ interface TlsCertificateValidationResult {
 
 interface EnumerationResult {
   Envelope?: { Body?: { PullResponse?: { EndOfSequence?: unknown; EnumerationContext?: unknown } } }
+}
+
+// What the device record writes are given. Console mode also builds the row from the flow's TLS state.
+interface DeviceRecordInput {
+  clientId: string
+  profile?: AMTConfiguration | null
+  friendlyName?: string | null
+  deactivated?: boolean
+  tlsNeedsProvisioning?: boolean
+  tlsCCMComplete?: boolean
 }
 
 export interface ActivationContext extends CommonContext {
@@ -217,6 +236,9 @@ export class Activation {
   }
 
   getDeviceFromMPS = async ({ input }: { input: ActivationContext }): Promise<any> => {
+    if (Environment.Config.console_mode === true) {
+      return await this.getDeviceFromConsole(input)
+    }
     const clientObj = devices[input.clientId]
     try {
       if (input.profile != null) {
@@ -247,6 +269,31 @@ export class Activation {
     } catch (err) {
       if (err instanceof ClientDisconnectedError) throw err
       return true // no one has registered this device and can be activated
+    }
+  }
+
+  // Console mode tenant check of the activation machine: a row under another tenant blocks, as MPS's empty
+  // answer does; no row, or a row of this tenant, lets activation proceed, and a lookup failure allows it as
+  // today. Only a row in an activated mode counts as registered (not an empty mode left by a failed attempt,
+  // nor a discovered row).
+  getDeviceFromConsole = async (input: ActivationContext): Promise<boolean> => {
+    const clientObj = devices[input.clientId]
+    if (input.profile == null) {
+      this.logger.error('Null object in the Console device lookup: no AMT profile')
+      return false
+    }
+    try {
+      const row = await (await consoleDevices()).getByGuid(clientObj.uuid ?? '')
+      requireConnectedClient(input.clientId)
+      if (row == null) return true
+      if (row.tenantId !== (input.profile.tenantId ?? '')) return false
+      clientObj.existingDeviceInfo = row.deviceInfo
+      clientObj.registeredInMPS = isActivatedMode(row.currentMode)
+      return true
+    } catch (err) {
+      if (err instanceof ClientDisconnectedError) throw err
+      this.logger.warn(`Console device lookup for ${clientObj.uuid} failed: ${(err as globalThis.Error)?.message}`)
+      return true
     }
   }
 
@@ -335,7 +382,11 @@ export class Activation {
       clientId,
       profile: context.profile,
       friendlyName: context.friendlyName,
-      success: status === 'success'
+      success: status === 'success',
+      // Read only by the Console device row write.
+      deactivated: context.deactivated,
+      tlsNeedsProvisioning: context.tlsNeedsProvisioning,
+      tlsCCMComplete: context.tlsCCMComplete
     })
   }
 
@@ -536,7 +587,8 @@ export class Activation {
       const { version: _version, ...stored } = existing ?? { AMT_PASSWORD: null }
       requireConnectedClient(clientId) // the read above awaited; never write for a client that has gone
       written = await this.configurator.secretsManager.writeSecretWithObject(path, update(stored), {
-        hostname: clientObj.hostname
+        hostname: clientObj.hostname,
+        ...consoleTenant(clientObj.ClientData?.tenantId)
       })
     } catch (err) {
       if (err instanceof ClientDisconnectedError) throw err
@@ -805,7 +857,8 @@ export class Activation {
 
     requireConnectedClient(input.clientId) // the read above awaited; never write for a client that has gone
     const written = await this.configurator.secretsManager.writeSecretWithObject(`devices/${clientObj.uuid}`, data, {
-      hostname: clientObj.hostname
+      hostname: clientObj.hostname,
+      ...consoleTenant(input.profile?.tenantId)
     })
     // Secret providers return null on a failed write; the device password must not be lost silently (#2946)
     if (written == null) {
@@ -854,21 +907,37 @@ export class Activation {
   saveDeviceInfoToMPS = async ({ input }: { input: ActivationContext }): Promise<boolean> => {
     const { clientId, profile } = input
     const clientObj = devices[clientId]
+    const consoleMode = Environment.Config.console_mode === true
+    const store = consoleMode ? 'Console' : 'MPS'
     /* Register device metadata with MPS */
     try {
-      const url = `${Environment.Config.mps_server}/api/v1/devices`
-      const jsonData = this.buildMpsDevicePayload(clientObj, profile, true)
-      // Empty string clears friendlyName; omit it so an update preserves the existing value.
-      if (input.friendlyName != null) {
-        jsonData.friendlyName = input.friendlyName
+      if (consoleMode) {
+        // A profile without CIRA clears a CIRA username left by an earlier profile; with CIRA, CIRA configuration
+        // sets it after this write. Only a valid device address is written; none keeps a stored one ('' if new).
+        const ipAddress = clientObj.ClientData?.payload?.ipConfiguration?.ipAddress
+        const hostname = deviceIPv4Address({ IPAddress: ipAddress }, null)
+        const mpsUsername = profile?.ciraConfigName == null ? '' : undefined
+        await this.saveDeviceToConsole(input, { success: true, mpsUsername, hostname })
+        requireConnectedClient(clientId)
+      } else {
+        const url = `${Environment.Config.mps_server}/api/v1/devices`
+        const jsonData = this.buildMpsDevicePayload(clientObj, profile, true)
+        // Empty string clears friendlyName; omit it so an update preserves the existing value.
+        if (input.friendlyName != null) {
+          jsonData.friendlyName = input.friendlyName
+        }
+        await mpsRequest(clientId, (options) => got.post(url, { ...options, json: jsonData }))
       }
-      await mpsRequest(clientId, (options) => got.post(url, { ...options, json: jsonData }))
       clientObj.registeredInMPS = true // device now known to MPS (issue #2665)
       return true
     } catch (err) {
       if (err instanceof ClientDisconnectedError) throw err
-      MqttProvider.publishEvent('fail', ['Activator'], 'unable to register metadata with MPS', clientObj.uuid)
-      this.logger.error('unable to register metadata with MPS', err)
+      MqttProvider.publishEvent('fail', ['Activator'], `unable to register metadata with ${store}`, clientObj.uuid)
+      // Console mode logs only the message: no row value or connection detail reaches the log.
+      this.logger.error(
+        `unable to register metadata with ${store}`,
+        consoleMode ? (err as globalThis.Error)?.message : err
+      )
     }
     return false
   }
@@ -877,14 +946,10 @@ export class Activation {
   // no-op, and failure paths are all covered (issue #2665). MPS upserts, so a success registers a
   // missing device; a failure only updates a device MPS already tracks (no rows for never-registered
   // devices). Fire-and-forget: failures are logged, never block the activation result.
-  persistProvisioningStatusToMPS = async (input: {
-    clientId: string
-    profile?: AMTConfiguration | null
-    friendlyName?: string | null
-    success: boolean
-  }): Promise<void> => {
+  persistProvisioningStatusToMPS = async (input: DeviceRecordInput & { success: boolean }): Promise<void> => {
     const { clientId, profile, success } = input
     const clientObj = devices[clientId]
+    const consoleMode = Environment.Config.console_mode === true
     if (clientObj?.uuid == null) {
       return
     }
@@ -893,20 +958,75 @@ export class Activation {
       return
     }
     try {
-      const jsonData = this.buildMpsDevicePayload(clientObj, profile, success)
-      if (input.friendlyName != null) {
-        jsonData.friendlyName = input.friendlyName
+      if (consoleMode) {
+        // The device's own address read during network configuration; none leaves the row's as is.
+        await this.saveDeviceToConsole(input, { success, hostname: clientObj.consoleDeviceAddress })
+      } else {
+        const jsonData = this.buildMpsDevicePayload(clientObj, profile, success)
+        if (input.friendlyName != null) {
+          jsonData.friendlyName = input.friendlyName
+        }
+        // Independent of the RPC connection: rpc-go closes it after the terminal reply.
+        // Bound this best-effort final write; POST is not retried.
+        await got.post(`${Environment.Config.mps_server}/api/v1/devices`, {
+          timeout: { request: 10000 },
+          json: jsonData
+        })
       }
-      // Independent of the RPC connection: rpc-go closes it after the terminal reply.
-      // Bound this best-effort final write; POST is not retried.
-      await got.post(`${Environment.Config.mps_server}/api/v1/devices`, {
-        timeout: { request: 10000 },
-        json: jsonData
-      })
       clientObj.registeredInMPS = true
     } catch (err) {
-      this.logger.error('unable to persist provisioning status to MPS', err)
+      this.logger.error(
+        `unable to persist provisioning status to ${consoleMode ? 'Console' : 'MPS'}`,
+        consoleMode ? (err as globalThis.Error)?.message : err
+      )
     }
+  }
+
+  // Console mode: the device row Console reads, in place of the MPS device record; written at registration and
+  // again with the final status. hostname is the device IP address Console connects to, never the OS host
+  // name; the mode is the one the device is in after this flow, in rpc-go's spelling.
+  saveDeviceToConsole = async (
+    context: DeviceRecordInput,
+    write: { success: boolean; mpsUsername?: string; hostname?: string }
+  ): Promise<void> => {
+    const clientObj = devices[context.clientId]
+    const payload = clientObj.ClientData?.payload
+    const currentMode = finalCurrentMode(clientObj, { deactivated: context.deactivated === true })
+    const deviceInfo = toConsoleDeviceInfo(this.buildMpsDeviceInfo(clientObj, context.profile, write.success))
+    await (
+      await consoleDevices()
+    ).upsert({
+      guid: clientObj.uuid ?? '',
+      tenantId: context.profile?.tenantId ?? '',
+      ...(write.hostname !== undefined ? { hostname: write.hostname } : {}),
+      // As rpc-go: the friendly name asked for, else the OS host name.
+      friendlyName:
+        context.friendlyName != null && context.friendlyName !== '' ? context.friendlyName : clientObj.hostname ?? '',
+      dnsSuffix: payload?.fqdn ?? '',
+      tags: context.profile?.tags ?? [],
+      ...consoleTlsFlags(context.profile, this.rpsConfiguredTls(context), payload?.ver),
+      ...(write.mpsUsername !== undefined ? { mpsUsername: write.mpsUsername } : {}),
+      deviceInfo: { ...deviceInfo, currentMode },
+      currentMode
+    })
+  }
+
+  // Console mode: whether RPS turned TLS on for this device in this flow, whatever the profile says. True when
+  // it issued the device a TLS certificate, or when the flow takes one of RPS's TLS paths: a --tls-tunnel
+  // activation (the tunnel branch after SAVE_DEVICE_TO_MPS) or the condition of the needsPostProvisioningTLS
+  // guard without its "no certificate yet" part. A device the legacy LMS override keeps on its non-TLS port
+  // takes no TLS path. Read from the same context values those guards read, so the record cannot disagree.
+  private rpsConfiguredTls(context: DeviceRecordInput): boolean {
+    const clientObj = devices[context.clientId]
+    const issuedCert = clientObj.tls?.issuedCertPEM
+    if (issuedCert != null && issuedCert !== '') return true
+    if (clientObj.tlsTunnelActivation === true) return true
+    if (this.isLmsNonTlsAllowed(context.clientId)) return false
+    return (
+      context.tlsNeedsProvisioning === true ||
+      context.tlsCCMComplete === true ||
+      clientObj.ClientData?.payload?.tlsEnforced === true
+    )
   }
 
   commitChanges = async ({ input }: { input: ActivationContext }): Promise<any> => {
@@ -949,6 +1069,13 @@ export class Activation {
 
     const mpsCerts: any = await this.configurator.secretsManager.getSecretAtPath('MPSCerts')
     if (!mpsCerts?.root_key) {
+      if (Environment.Config.console_mode === true) {
+        // Console mode: the root that signs device TLS certificates is Console's CIRA root.
+        throw new globalThis.Error(
+          "Console's root certificate was not found in Vault. Console creates it only with CIRA enabled " +
+            '(APP_DISABLE_CIRA=false); enable CIRA in Console and restart it.'
+        )
+      }
       throw new globalThis.Error('MPS root key not found in vault at MPSCerts')
     }
 
@@ -1569,7 +1696,8 @@ export class Activation {
 
     requireConnectedClient(input.clientId) // the read above awaited; never write for a client that has gone
     const written = await this.configurator.secretsManager.writeSecretWithObject(`devices/${clientObj.uuid}`, data, {
-      hostname: clientObj.hostname
+      hostname: clientObj.hostname,
+      ...consoleTenant(input.profile?.tenantId)
     })
     if (written == null) {
       throw new globalThis.Error('Failed to save device credentials to secret provider')

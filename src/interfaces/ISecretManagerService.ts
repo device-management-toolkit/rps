@@ -41,6 +41,8 @@ export interface CertCredentials {
 // hostname is reported by the client (rpc): informational only, never use it for access decisions
 export interface SecretMetadata {
   hostname?: string
+  // Console mode only: the tenant a new device row is created under. The Vault and GCP providers ignore it.
+  tenantId?: string
 }
 
 // localhost carries no information about the device, so it is never stored as metadata
@@ -49,10 +51,13 @@ export function isUsableHostname(hostname: unknown): hostname is string {
 }
 
 export interface ISecretManagerService {
-  getSecretFromKey: (path: string, key: string) => Promise<string | null>
+  // tenantId: the tenant of the record a configuration secret belongs to. Only the console provider (console_mode)
+  // reads it, to never answer another tenant's record of the same name; the Vault and GCP providers ignore it.
+  getSecretFromKey: (path: string, key: string, tenantId?: string) => Promise<string | null>
   // null only when the secret is absent (404); transport/server errors throw.
   getSecretAtPath: (
-    path: string
+    path: string,
+    tenantId?: string
   ) => Promise<DeviceCredentials | WifiCredentials | TLSCredentials | CertCredentials | CiraConfigSecrets | null>
   writeSecretWithObject: (
     path: string,

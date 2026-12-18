@@ -16,6 +16,7 @@ import {
 import Logger from '../../Logger.js'
 import { doneFail, doneSuccess } from './doneResponse.js'
 import got from 'got'
+import { consoleDevices } from '../../utils/consoleDevice.js'
 import { Environment } from '../../utils/Environment.js'
 import { devices } from '../../devices.js'
 import { invokeWsmanCall, mpsRequest, requireConnectedClient } from '../common.js'
@@ -84,6 +85,9 @@ export class SyncHostName {
   }
 
   saveToMPS = async ({ input }: { input: SyncHostNameContext }): Promise<string> => {
+    if (Environment.Config.console_mode === true) {
+      return await this.saveToConsole(input)
+    }
     const clientObj = devices[input.clientId]
     const url = `${Environment.Config.mps_server}/api/v1/devices`
     const jsonData = {
@@ -100,6 +104,25 @@ export class SyncHostName {
     }
     logger.debug(`savedToMPS ${JSON.stringify(jsonData)}`)
     return input.hostNameInfo.hostname
+  }
+
+  // Console mode: the OS host name goes in friendlyName (as rpc-go puts it there), the
+  // suffix in dnsSuffix and deviceInfo.dnsSuffixOS. The hostname column is the device IP address Console
+  // connects to and is never written from here.
+  saveToConsole = async (input: SyncHostNameContext): Promise<string> => {
+    const clientObj = devices[input.clientId]
+    const { hostname, dnsSuffixOS } = input.hostNameInfo
+    if (hostname == null) {
+      throw new Error('Hostname can not be null/undefined')
+    }
+    await (
+      await consoleDevices()
+    ).update(clientObj.uuid ?? '', clientObj.ClientData?.tenantId ?? '', {
+      friendlyName: hostname,
+      dnsSuffix: dnsSuffixOS,
+      deviceInfo: { dnsSuffixOS }
+    })
+    return hostname
   }
 
   error: ErrorStateMachine = new ErrorStateMachine()

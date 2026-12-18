@@ -42,6 +42,7 @@ import {
 } from './stateMachines/maintenance/syncHostName.js'
 
 import { vi } from 'vitest'
+import { settleConfiguratorImports } from './test/helper/settleConfiguratorImports.js'
 Environment.Config = config
 const configurator = new Configurator()
 const validator = new Validator(new Logger('Validator'), configurator)
@@ -53,6 +54,8 @@ const digestChallenge = {
   stale: 'false',
   qop: 'auth'
 }
+
+afterAll(settleConfiguratorImports)
 const connectionParams = {
   guid: '4c4c4544-004b-4210-8033-b6c04f504633',
   port: 16992,

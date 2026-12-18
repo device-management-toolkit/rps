@@ -22,6 +22,8 @@ import { type DeviceCredentials } from '../interfaces/ISecretManagerService.js'
 import { type AMTConfiguration } from '../models/index.js'
 import { randomUUID } from 'node:crypto'
 import { Error } from './error.js'
+import { consoleDevices } from '../utils/consoleDevice.js'
+import { ConsoleDeviceNotFoundError } from '../data/console/tables/devices.js'
 import {
   type CommonContext,
   invokeWsmanCall,
@@ -97,7 +99,10 @@ export class CIRAConfiguration {
   }
 
   getMPSPassword = async ({ input }: { input: CIRAConfigContext }): Promise<any> => {
-    const data = await this.configurator.secretsManager.getSecretAtPath(`CIRAConfigs/${input.ciraConfig?.configName}`)
+    const data = await this.configurator.secretsManager.getSecretAtPath(
+      `CIRAConfigs/${input.ciraConfig?.configName}`,
+      input.ciraConfig?.tenantId
+    )
     return data
   }
 
@@ -107,6 +112,18 @@ export class CIRAConfiguration {
   }
 
   saveDeviceToMPS = async ({ input }: { input: CIRAConfigContext }): Promise<any> => {
+    if (Environment.Config.console_mode === true) {
+      // Console mode: the CIRA username goes in the device row; a non-empty one makes Console use CIRA.
+      await (
+        await consoleDevices()
+      ).upsert({
+        guid: devices[input.clientId].uuid ?? '',
+        tenantId: input.ciraConfig?.tenantId ?? '',
+        mpsUsername: input.ciraConfig?.username ?? '',
+        tags: input.profile?.tags ?? []
+      })
+      return null
+    }
     const data = await mpsRequest(input.clientId, (options) =>
       got(`${Environment.Config.mps_server}/api/v1/devices`, {
         ...options,
@@ -121,6 +138,23 @@ export class CIRAConfiguration {
       })
     )
     return data
+  }
+
+  // Console mode: after a CIRA failure the row must not keep a CIRA username, which makes Console
+  // treat the device as CIRA-only, nor the MPS password. Best-effort, as rpc-go's clear: a row that is
+  // not there has nothing to clear.
+  clearConsoleCira = async (context: CIRAConfigContext): Promise<void> => {
+    const guid = devices[context.clientId]?.uuid
+    if (guid == null) return
+    try {
+      await (await consoleDevices()).clearCira(guid, context.ciraConfig?.tenantId ?? context.tenantId ?? '')
+    } catch (err) {
+      if (!(err instanceof ConsoleDeviceNotFoundError)) {
+        this.logger.error(
+          `Failed to clear the CIRA settings of Console device ${guid}: ${(err as globalThis.Error)?.message}`
+        )
+      }
+    }
   }
 
   enumerateManagementPresenceRemoteSAP = async ({ input }: { input: CIRAConfigContext }): Promise<any> => {
@@ -346,6 +380,9 @@ export class CIRAConfiguration {
             : componentFailureResult(context.failure, context.statusMessage),
           context.failure
         )
+        if (!success && Environment.Config.console_mode === true) {
+          void this.clearConsoleCira(context)
+        }
       },
       'Reset Unauth Count': ({ context, event }) => {
         devices[context.clientId].unauthCount = 0
