@@ -58,6 +58,14 @@ describe('AMT Profile Validation', () => {
       const errors = validationResult(req)
       expect(errors.isEmpty()).toBeTruthy()
     })
+    it('should pass on creation with wifiConfigs when dhcpEnabled is false', async () => {
+      req.db = { wirelessProfiles: { checkProfileExits: vi.fn().mockResolvedValue(true) } }
+      req.body.dhcpEnabled = false
+      req.body.wifiConfigs = [{ priority: 1, profileName: 'home' }]
+      await testExpressValidatorMiddleware(req, res, amtProfileValidator())
+      const errors = validationResult(req)
+      expect(errors.isEmpty()).toBeTruthy()
+    })
     it('should pass on creation with valid TLS values', async () => {
       req.body.tlsMode = TlsMode.MUTUAL_ONLY
       req.body.tlsSigningAuthority = TlsSigningAuthority.MICROSOFT_CA
@@ -89,6 +97,22 @@ describe('AMT Profile Validation', () => {
   })
   describe('Update', () => {
     it('should pass on update happy path', async () => {
+      await testExpressValidatorMiddleware(req, res, profileUpdateValidator())
+      const errors = validationResult(req)
+      expect(errors.isEmpty()).toBeTruthy()
+    })
+    it('should pass on update with wifiConfigs when dhcpEnabled is false', async () => {
+      req.db = { wirelessProfiles: { checkProfileExits: vi.fn().mockResolvedValue(true) } }
+      req.body.dhcpEnabled = false
+      req.body.wifiConfigs = [{ priority: 1, profileName: 'home' }]
+      await testExpressValidatorMiddleware(req, res, profileUpdateValidator())
+      const errors = validationResult(req)
+      expect(errors.isEmpty()).toBeTruthy()
+    })
+    it('should pass on update with wifiConfigs when dhcpEnabled is omitted', async () => {
+      req.db = { wirelessProfiles: { checkProfileExits: vi.fn().mockResolvedValue(true) } }
+      delete req.body.dhcpEnabled
+      req.body.wifiConfigs = [{ priority: 1, profileName: 'home' }]
       await testExpressValidatorMiddleware(req, res, profileUpdateValidator())
       const errors = validationResult(req)
       expect(errors.isEmpty()).toBeTruthy()
