@@ -17,7 +17,7 @@ import { config } from '../test/helper/Config.js'
 import { type CIRAConfig } from '../models/RCS.Config.js'
 import { HttpHandler } from '../HttpHandler.js'
 import { GATEWAY_TIMEOUT_ERROR } from '../utils/constants.js'
-import { type MachineImplementationsSimplified, createActor, fromPromise } from 'xstate'
+import { type MachineImplementationsSimplified, createActor, fromPromise, waitFor } from 'xstate'
 import { HttpResponseError, coalesceMessage, isDigestRealmValid } from './common.js'
 
 vi.mock('../Configurator.js', () => ({
@@ -163,6 +163,48 @@ describe('CIRA Configuration State Machine', () => {
       guards: {},
       delays: {}
     }
+  })
+
+  it('retries the trusted root certificate request after a digest challenge', async () => {
+    devices[clientId].connectionParams = {} as any
+    const addCertificate = vi
+      .fn()
+      .mockRejectedValueOnce({
+        statusCode: 401,
+        statusMessage: 'Unauthorized',
+        headers: [{ name: 'Www-Authenticate', value: 'Digest realm="test", nonce="nonce", qop="auth"' }]
+      })
+      .mockResolvedValue({})
+    machineConfig.actors!.addTrustedRootCertificate = fromPromise(addCertificate)
+    machineConfig.actors!.addUserInitiatedRemoteAccessPolicyRule = fromPromise(
+      async () => await Promise.resolve({ clientId })
+    )
+    const actor = createActor(ciraStateMachineImpl.machine.provide(machineConfig), { input: machineContext })
+
+    actor.start()
+    actor.send(initialEvent)
+    const result = await waitFor(actor, (snapshot) => snapshot.matches('SUCCESS') || snapshot.matches('FAILURE'))
+
+    expect(result.matches('SUCCESS')).toBe(true)
+    expect(addCertificate).toHaveBeenCalledTimes(2)
+  })
+
+  it('fails after repeated trusted root certificate authentication challenges', async () => {
+    devices[clientId].connectionParams = {} as any
+    const addCertificate = vi.fn().mockRejectedValue({
+      statusCode: 401,
+      statusMessage: 'Unauthorized',
+      headers: [{ name: 'Www-Authenticate', value: 'Digest realm="test", nonce="nonce", qop="auth"' }]
+    })
+    machineConfig.actors!.addTrustedRootCertificate = fromPromise(addCertificate)
+    const actor = createActor(ciraStateMachineImpl.machine.provide(machineConfig), { input: machineContext })
+
+    actor.start()
+    actor.send(initialEvent)
+    const result = await waitFor(actor, (snapshot) => snapshot.matches('FAILURE'))
+
+    expect(result.context.failure?.Code).toBe('WSMAN_AUTH_FAILED')
+    expect(addCertificate).toHaveBeenCalledTimes(3)
   })
 
   it('should succeed for happy path', () =>

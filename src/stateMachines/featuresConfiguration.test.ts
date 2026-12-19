@@ -135,6 +135,43 @@ describe('Features State Machine', () => {
     }
   })
 
+  it('retries the redirection service request after a digest challenge', async () => {
+    const getRedirection = vi
+      .fn()
+      .mockRejectedValueOnce({
+        statusCode: 401,
+        statusMessage: 'Unauthorized',
+        headers: [{ name: 'Www-Authenticate', value: 'Digest realm="test", nonce="nonce", qop="auth"' }]
+      })
+      .mockResolvedValue({ Envelope: { Body: { AMT_RedirectionService: amtRedirectionSvcJson } } })
+    machineConfig.actors!.getAmtRedirectionService = fromPromise(getRedirection)
+    const actor = createActor(featuresConfiguration.machine.provide(machineConfig), { input: context })
+
+    actor.start()
+    actor.send({ type: 'CONFIGURE_FEATURES', clientId })
+    const result = await waitFor(actor, (snapshot) => snapshot.matches('SUCCESS') || snapshot.matches('FAILED'))
+
+    expect(result.matches('SUCCESS')).toBe(true)
+    expect(getRedirection).toHaveBeenCalledTimes(2)
+  })
+
+  it('fails after repeated redirection service authentication challenges', async () => {
+    const getRedirection = vi.fn().mockRejectedValue({
+      statusCode: 401,
+      statusMessage: 'Unauthorized',
+      headers: [{ name: 'Www-Authenticate', value: 'Digest realm="test", nonce="nonce", qop="auth"' }]
+    })
+    machineConfig.actors!.getAmtRedirectionService = fromPromise(getRedirection)
+    const actor = createActor(featuresConfiguration.machine.provide(machineConfig), { input: context })
+
+    actor.start()
+    actor.send({ type: 'CONFIGURE_FEATURES', clientId })
+    const result = await waitFor(actor, (snapshot) => snapshot.matches('FAILED'))
+
+    expect(result.context.failure?.Code).toBe('WSMAN_AUTH_FAILED')
+    expect(getRedirection).toHaveBeenCalledTimes(3)
+  })
+
   it('Should configure AMT features when default', () =>
     new Promise<void>((resolve, reject) => {
       const mockFeaturesMachine = featuresConfiguration.machine.provide(machineConfig)
