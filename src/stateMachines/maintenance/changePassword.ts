@@ -29,6 +29,7 @@ import { SecretManagerCreatorFactory } from '../../factories/SecretManagerCreato
 import { getPTStatusName, PTStatus } from '../../utils/PTStatus.js'
 import got from 'got'
 import { Environment } from '../../utils/Environment.js'
+import { consoleDevices } from '../../utils/consoleDevice.js'
 import { Error as ErrorStateMachine } from './../error.js'
 export interface SetAdminACLEntryExResponse {
   Envelope: {
@@ -87,11 +88,22 @@ export class ChangePassword {
     const result = signPasswordMatch.map((v) => String.fromCharCode(parseInt(v, 16))).join('')
     // Encode to base64
     const encodedPassword = Buffer.from(result, 'binary').toString('base64')
+    if (Environment.Config.console_mode === true) {
+      // Stored as pending before the device gets it, so the password is never only on the device. The save
+      // step promotes it; after a lost answer the Validator promotes it when the device reconnects with it.
+      await this.writeConsoleCredentials(input.clientId, { PENDING_AMT_PASSWORD: password })
+    }
     logger.debug('sending updated password to device')
     input.xmlMessage = amt.AuthorizationService.SetAdminACLEntryEx(AMTUserName, encodedPassword)
     const wsmanRsp = await invokeWsmanCall<SetAdminACLEntryExResponse>(input)
     const output = wsmanRsp.Envelope.Body.SetAdminAclEntryEx_OUTPUT
     if (output?.ReturnValue !== PTStatus.SUCCESS.value) {
+      if (Environment.Config.console_mode === true) {
+        // Refused: the device keeps the stored password. A failed cleanup must not hide the refusal.
+        await this.writeConsoleCredentials(input.clientId, { PENDING_AMT_PASSWORD: null }).catch((err) =>
+          logger.warn(`could not remove the pending password of ${input.clientId}: ${err?.message}`)
+        )
+      }
       const msg = `ReturnValue ${getPTStatusName(output?.ReturnValue)}`
       const err: Error & { returnValue?: number } = new Error(msg)
       err.returnValue = output?.ReturnValue
@@ -100,7 +112,30 @@ export class ChangePassword {
     return password
   }
 
+  // Console mode: writes the given credential members of the device's live row of the request's tenant, leaving
+  // the others. Maintenance never creates or revives a row: a missing, soft-deleted or other tenant's row throws.
+  private readonly writeConsoleCredentials = async (
+    clientId: string,
+    credentials: Partial<Record<keyof DeviceCredentials, string | null>>
+  ): Promise<void> => {
+    const clientObj = devices[clientId]
+    const table = await consoleDevices()
+    requireConnectedClient(clientId) // never write for a client that has gone
+    await table.update(clientObj.uuid ?? '', clientObj.ClientData?.tenantId ?? '', {
+      credentials: credentials as DeviceCredentials
+    })
+  }
+
   saveToSecretProvider = async ({ input }: { input: ChangePasswordContext }): Promise<boolean> => {
+    if (Environment.Config.console_mode === true && input.updatedPassword != null) {
+      // The device accepted it, so the pending copy written before it was sent is promoted.
+      await this.writeConsoleCredentials(input.clientId, {
+        AMT_PASSWORD: input.updatedPassword,
+        PENDING_AMT_PASSWORD: null
+      })
+      devices[input.clientId].amtPassword = input.updatedPassword
+      return true
+    }
     const smcf = new SecretManagerCreatorFactory()
     const secretMgr = await smcf.getSecretManager(new Logger('SecretManagerService'))
     const clientObj = devices[input.clientId]
@@ -123,6 +158,11 @@ export class ChangePassword {
   }
 
   refreshMPS = async ({ input }: { input: ChangePasswordContext }): Promise<boolean> => {
+    if (Environment.Config.console_mode === true) {
+      // Console mode: no call. Console has no refresh route; a Console without CIRA may keep using its cached
+      // connection, with the old password, for a while.
+      return true
+    }
     const clientObj = devices[input.clientId]
     const url = `${Environment.Config.mps_server}/api/v1/devices/refresh/${clientObj.uuid}`
     let rsp: any

@@ -507,6 +507,17 @@ describe('GcpSecretManagerService', () => {
       })
     })
 
+    it('sends exactly the same requests whether or not the metadata carries a tenantId', async () => {
+      await service.writeSecretWithObject(path, creds, { hostname: 'h' })
+      const withoutTenant = fake.requests
+      expect(withoutTenant.filter((r) => r.method === 'PATCH')).toHaveLength(1)
+      fake = new FakeApi()
+      service = new GcpSecretManagerService(new Logger('GcpsmTests'), fake.http)
+      await service.writeSecretWithObject(path, creds, { hostname: 'h', tenantId: 't' })
+      expect(fake.requests).toEqual(withoutTenant)
+      expect(stored()).toEqual(expect.objectContaining({ labels: { 'managed-by': 'rps', hostname: 'h' } }))
+    })
+
     it('sends no PATCH when the label already has the value', async () => {
       await service.writeSecretWithObject(path, creds, { hostname: 'PC01.corp.example' })
       await service.writeSecretWithObject(path, creds, { hostname: 'PC01.corp.example' })

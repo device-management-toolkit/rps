@@ -14,6 +14,8 @@ import { CertManager } from '../certManager.js'
 import { AmtChainVerificationError } from '../TLSTunnelManager.js'
 import Logger from '../Logger.js'
 import { PasswordHelper } from '../utils/PasswordHelper.js'
+import { SignatureHelper } from '../utils/SignatureHelper.js'
+import { ProfileManager } from '../ProfileManager.js'
 import { ClientAction } from '../models/RCS.Config.js'
 import { HttpHandler } from '../HttpHandler.js'
 import ClientResponseMsg from '../utils/ClientResponseMsg.js'
@@ -109,6 +111,7 @@ const timeSyncActorMock = fromPromise(async ({ input }) => {
   return { status: 'success' }
 })
 Environment.Config = config
+const rpsConfig = config
 describe('Activation State Machine', () => {
   let activation: ActivationType
   let context: ActivationContextType
@@ -627,6 +630,53 @@ describe('Activation State Machine', () => {
       devices[context.clientId].mebxPassword = null
       const result = await activation.setMEBxPassword({ input: context })
       expect(result).toBe(null)
+    })
+  })
+
+  describe('console mode: a missing profile password never reaches the device', () => {
+    let md5Spy: MockInstance
+    beforeEach(async () => {
+      await activation.configurator.ready
+      getPasswordSpy.mockRestore()
+      Environment.Config = { ...rpsConfig, console_mode: true }
+      activation.configurator.profileManager = new ProfileManager(
+        { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), verbose: vi.fn() } as any,
+        activation.configurator.secretsManager,
+        { getByName: async () => null } as any
+      )
+      md5Spy = vi.spyOn(SignatureHelper, 'createMd5Hash')
+      invokeWsmanCallSpy.mockClear()
+      devices[clientId].nonce = PasswordHelper.generateNonce()
+      devices[clientId].signature = 'abcdefgh'
+      context.certChainPfx = { hashAlgorithm: 'sha256' } as any
+    })
+    afterEach(() => {
+      Environment.Config = rpsConfig
+    })
+
+    it.each([
+      ['host-based setup', 'sendClientSetup'],
+      ['admin setup', 'sendAdminSetup'],
+      ['change password', 'changeAMTPassword']
+    ] as const)('rejects %s before hashing or sending a password', async (_name, step) => {
+      await expect(activation[step]({ input: context })).rejects.toThrow(
+        /unable to find (amt|mebx)Password for profile .* in the Console database/
+      )
+      expect(md5Spy).not.toHaveBeenCalled()
+      expect(invokeWsmanCallSpy).not.toHaveBeenCalled()
+    })
+
+    // A client-control profile asks for no MEBx password, so only the AMT-password guard can stop these.
+    it.each([
+      ['host-based setup', 'sendClientSetup'],
+      ['change password', 'changeAMTPassword']
+    ] as const)('rejects %s for a client-control profile with the AMT-password error', async (_name, step) => {
+      context.profile = { ...context.profile, profileName: 'ccm', activation: ClientAction.CLIENTCTLMODE }
+      await expect(activation[step]({ input: context })).rejects.toThrow(
+        'unable to find amtPassword for profile ccm in the Console database'
+      )
+      expect(md5Spy).not.toHaveBeenCalled()
+      expect(invokeWsmanCallSpy).not.toHaveBeenCalled()
     })
   })
 
