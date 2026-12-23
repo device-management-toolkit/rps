@@ -5,7 +5,10 @@
 
 import { type AMT, type CIM, Common, type IPS } from '@device-management-toolkit/wsman-messages'
 import Logger from '../Logger.js'
-import { assign, setup, fromPromise } from 'xstate'
+import { assign, setup, fromPromise, sendTo } from 'xstate'
+import { devices } from '../devices.js'
+import { hasStatusCode } from '../utils/constants.js'
+import { Error as ErrorStateMachine } from './error.js'
 import {
   type AMTConfiguration,
   AMTRedirectionServiceEnabledStates,
@@ -33,12 +36,13 @@ export interface FeatureContext extends CommonContext {
   ips?: IPS.Messages
 }
 export interface FeatureEvent {
-  type: 'CONFIGURE_FEATURES'
+  type: 'CONFIGURE_FEATURES' | 'ONFAILED'
   clientId: string
   output?: any
 }
 export class FeaturesConfiguration {
   logger: Logger
+  error = new ErrorStateMachine()
 
   getAmtRedirectionService = async ({ input }: { input: FeatureContext }): Promise<any> => {
     input.xmlMessage = input.amt != null ? input.amt.RedirectionService.Get() : ''
@@ -100,7 +104,8 @@ export class FeaturesConfiguration {
       setRedirectionService: fromPromise(this.setRedirectionService),
       setKvmRedirectionSap: fromPromise(this.setKvmRedirectionSap),
       putRedirectionService: fromPromise(this.putRedirectionService),
-      putIpsOptInService: fromPromise(this.putIpsOptInService)
+      putIpsOptInService: fromPromise(this.putIpsOptInService),
+      error: this.error.machine
     },
     actions: {
       cacheAmtRedirectionService: assign({
@@ -205,6 +210,9 @@ export class FeaturesConfiguration {
       DEFAULT_FEATURES: {
         on: {
           CONFIGURE_FEATURES: {
+            actions: ({ context }) => {
+              devices[context.clientId].unauthCount = 0
+            },
             target: 'GET_AMT_REDIRECTION_SERVICE'
           }
         }
@@ -215,19 +223,52 @@ export class FeaturesConfiguration {
           src: 'getAmtRedirectionService',
           input: ({ context }) => context,
           onDone: {
-            actions: ['cacheAmtRedirectionService'],
+            actions: [
+              'cacheAmtRedirectionService',
+              assign({ failure: undefined }),
+              ({ context }) => {
+                devices[context.clientId].unauthCount = 0
+              }
+            ],
             target: 'GET_IPS_OPT_IN_SERVICE'
           },
-          onError: {
-            actions: assign(
-              failAt('GET_AMT_REDIRECTION_SERVICE', 'Features', {
-                message: 'Failed to get AMT redirection service',
-                error: ({ event }) => event.error,
-                assignTo: 'statusMessage'
-              })
-            ),
-            target: 'FAILED'
-          }
+          onError: [
+            {
+              guard: ({ event }) => hasStatusCode(event.error) && event.error.statusCode === 401,
+              actions: assign(({ context, event }) => ({
+                message: event.error,
+                ...failAt('GET_AMT_REDIRECTION_SERVICE', 'Features', {
+                  message: 'Failed to get AMT redirection service',
+                  error: () => event.error,
+                  assignTo: 'statusMessage'
+                })({ context, event })
+              })),
+              target: 'REDIRECTION_AUTH_ERROR'
+            },
+            {
+              actions: assign(
+                failAt('GET_AMT_REDIRECTION_SERVICE', 'Features', {
+                  message: 'Failed to get AMT redirection service',
+                  error: ({ event }) => event.error,
+                  assignTo: 'statusMessage'
+                })
+              ),
+              target: 'FAILED'
+            }
+          ]
+        }
+      },
+      REDIRECTION_AUTH_ERROR: {
+        entry: sendTo('error-machine', { type: 'PARSE' }),
+        invoke: {
+          src: 'error',
+          id: 'error-machine',
+          input: ({ context }) => ({ message: context.message, clientId: context.clientId }),
+          onDone: 'GET_AMT_REDIRECTION_SERVICE',
+          onError: 'FAILED'
+        },
+        on: {
+          ONFAILED: { target: 'FAILED' }
         }
       },
       GET_IPS_OPT_IN_SERVICE: {
