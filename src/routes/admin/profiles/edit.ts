@@ -211,14 +211,9 @@ export const handleWifiConfigs = async (
   oldConfig: AMTConfiguration,
   profileWifiConfigsDb: IProfilesWifiConfigsTable
 ): Promise<ProfileWifiConfigs[] | null> => {
-  let wifiConfigs: ProfileWifiConfigs[] | null = null
-  if (oldConfig.dhcpEnabled && !newConfig.dhcpEnabled) {
-    await profileWifiConfigsDb.deleteProfileWifiConfigs(newConfig.profileName, newConfig.tenantId)
-  } else if ((oldConfig.dhcpEnabled && newConfig.dhcpEnabled) || (!oldConfig.dhcpEnabled && newConfig.dhcpEnabled)) {
-    await profileWifiConfigsDb.deleteProfileWifiConfigs(newConfig.profileName, newConfig.tenantId)
-    wifiConfigs = newConfig.wifiConfigs ?? null
-  }
-  return wifiConfigs
+  // Always replace the stored wifi configs with the ones provided
+  await profileWifiConfigsDb.deleteProfileWifiConfigs(newConfig.profileName, newConfig.tenantId)
+  return newConfig.wifiConfigs ?? null
 }
 
 export const handleProxyConfigs = async (
