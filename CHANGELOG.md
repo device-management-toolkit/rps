@@ -1,3 +1,10 @@
+## [2.52.10](https://github.com/device-management-toolkit/rps/compare/v2.52.9...v2.52.10) (2026-12-23)
+
+
+### Bug Fixes
+
+* **db:** match the domain suffix without regard to case ([#3112](https://github.com/device-management-toolkit/rps/issues/3112)) ([c22665b](https://github.com/device-management-toolkit/rps/commit/c22665b41c101389aa230077a1d736cc8bca75ed)), closes [device-management-toolkit/console#1509](https://github.com/device-management-toolkit/console/issues/1509)
+
 ## [2.52.9](https://github.com/device-management-toolkit/rps/compare/v2.52.8...v2.52.9) (2026-12-15)
 
 
