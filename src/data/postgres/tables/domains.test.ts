@@ -143,6 +143,15 @@ describe('domains tests', () => {
       const result = await domainsTable.getDomainByDomainSuffix(amtDomain.domainSuffix)
       expect(result).toBe(amtDomain)
     })
+    test('Should look up the domain suffix as reported and in lowercase', async () => {
+      querySpy.mockResolvedValueOnce({ rows: [amtDomain], command: '', fields: null, rowCount: 1, oid: 0 })
+      await domainsTable.getDomainByDomainSuffix('VproDemo.com')
+      expect(querySpy).toHaveBeenCalledWith(expect.stringContaining('domain_suffix IN ($1, $3)'), [
+        'VproDemo.com',
+        '',
+        'vprodemo.com'
+      ])
+    })
     test('Should return null on no results for getDomainByDomainSuffix', async () => {
       querySpy.mockResolvedValueOnce({ rows: [amtDomain], command: '', fields: null, rowCount: 0, oid: 0 })
       const result = await domainsTable.getDomainByDomainSuffix(amtDomain.domainSuffix)
