@@ -24,6 +24,8 @@ import { UNEXPECTED_PARSE_ERROR } from '../utils/constants.js'
 import { WiredConfiguration } from './wiredNetworkConfiguration.js'
 import { WiFiConfiguration } from './wifiNetworkConfiguration.js'
 import { ProxyConfiguration } from './proxyConfiguration.js'
+import { Environment } from '../utils/Environment.js'
+import { deviceIPv4Address } from '../utils/consoleDevice.js'
 export interface NetworkConfigContext extends CommonContext {
   amtProfile: AMTConfiguration | null
   retryCount: number
@@ -99,6 +101,10 @@ export class NetworkConfiguration {
       pullResponse.slice(0, 2).forEach(assignSettings)
     } else {
       assignSettings(pullResponse)
+    }
+    if (Environment.Config.console_mode === true) {
+      // Console mode: the address Console connects to; the final device write puts it in the row's hostname.
+      devices[context.clientId].consoleDeviceAddress = deviceIPv4Address(context.wiredSettings, context.wifiSettings)
     }
   }
 

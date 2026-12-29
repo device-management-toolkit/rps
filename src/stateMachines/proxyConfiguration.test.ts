@@ -18,10 +18,12 @@ import { type MachineImplementationsSimplified, createActor, fromPromise } from 
 import { HttpHandler } from '../HttpHandler.js'
 import { IPS } from '@device-management-toolkit/wsman-messages'
 import * as common from './common.js'
+import { settleConfiguratorImports } from '../test/helper/settleConfiguratorImports.js'
 
 const { ProxyConfiguration } = await import('./proxyConfiguration.js')
 const clientId = randomUUID()
 Environment.Config = config
+afterAll(settleConfiguratorImports)
 
 describe('Proxy Configuration State Machine', () => {
   let config: MachineImplementationsSimplified<ProxyConfigContext, ProxyConfigEvent>

@@ -40,6 +40,9 @@ config.prevent_orphaned_devices = config.prevent_orphaned_devices ?? false
 // When true, AMT 22 DICE chains signed by the DCP DICE debug root are accepted as well as release-root chains.
 // Pre-production hardware only; off by default so production RPS trusts the release root alone.
 config.amt_dice_allow_debug_root = config.amt_dice_allow_debug_root ?? false
+// When true, RPS reads and writes Console's database and turns off its admin API except health.
+// Only a parsed boolean true turns it on; anything else (unset, "false", 1) becomes false.
+config.console_mode = config.console_mode === true
 log.silly(`config: ${JSON.stringify(config, null, 2)}`)
 
 const Environment = {

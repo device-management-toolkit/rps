@@ -385,6 +385,94 @@ describe('CIRA Configuration State Machine', () => {
     })
   })
 
+  describe('MPS password source', () => {
+    let getSecretAtPath: ReturnType<typeof vi.fn>
+    beforeEach(() => {
+      getSecretAtPath = vi.fn().mockResolvedValue({ MPS_PASSWORD: 'vault-mps-password' })
+      ciraStateMachineImpl.configurator = { secretsManager: { getSecretAtPath } } as any
+      machineContext.ciraConfig = ciraConfig
+    })
+    afterEach(() => {
+      Environment.Config = config
+    })
+
+    it('reads the MPS password from CIRAConfigs/<name> with console_mode off, passing the tenant on', async () => {
+      Environment.Config = { ...config, console_mode: false }
+      ciraConfig.tenantId = 't1'
+      ciraConfig.password = 'row-mps-password'
+      const result = await ciraStateMachineImpl.getMPSPassword({ input: machineContext })
+      expect(getSecretAtPath).toHaveBeenCalledWith('CIRAConfigs/config1', 't1')
+      expect(result).toEqual({ MPS_PASSWORD: 'vault-mps-password' })
+    })
+
+    // The console provider answers Console's static password, or null when Console generates one at random or
+    // has none (src/secrets/console/index.test.ts); the row's password column (ciphertext) is never used.
+    describe('with console_mode on', () => {
+      beforeEach(() => {
+        Environment.Config = { ...config, console_mode: true }
+        ciraConfig.tenantId = 't1'
+        ciraConfig.password = 'row-ciphertext'
+      })
+
+      it("reads the MPS password through the secrets provider with the CIRA config's tenant", async () => {
+        const result = await ciraStateMachineImpl.getMPSPassword({ input: machineContext })
+        expect(getSecretAtPath).toHaveBeenCalledWith('CIRAConfigs/config1', 't1')
+        expect(result).toEqual({ MPS_PASSWORD: 'vault-mps-password' })
+      })
+
+      it.each([
+        [
+          'a static password',
+          { MPS_PASSWORD: 'console-mps-password' },
+          'console-mps-password'
+        ],
+        [
+          'no password (random or unset)',
+          null,
+          undefined
+        ]
+      ])(
+        'SET_MPS_PASSWORD sets the password for %s',
+        (_name, answer, expected) =>
+          new Promise<void>((resolve, reject) => {
+            getSecretAtPath.mockResolvedValue(answer)
+            machineConfig.actors!.getCIRAConfig = fromPromise(async () => await Promise.resolve({ ...ciraConfig }))
+            machineConfig.actors!.getMPSPassword = fromPromise(
+              async ({ input }) => await ciraStateMachineImpl.getMPSPassword({ input: input as any })
+            )
+            const service = createActor(ciraStateMachineImpl.machine.provide(machineConfig), {
+              input: machineContext
+            })
+            service.subscribe({
+              next: (state) => {
+                if (!state.matches('ADD_TRUSTED_ROOT_CERTIFICATE')) return
+                try {
+                  const chosen = state.context.ciraConfig?.password
+                  if (expected != null) {
+                    expect(chosen).toBe(expected)
+                  } else {
+                    expect(chosen).toEqual(expect.any(String))
+                    expect(chosen).not.toBe('')
+                    expect(chosen).not.toBe('row-ciphertext')
+                  }
+                  resolve()
+                } catch (err) {
+                  reject(err)
+                } finally {
+                  service.stop()
+                }
+              },
+              error: (err) => {
+                reject(err)
+              }
+            })
+            service.start()
+            service.send(initialEvent)
+          })
+      )
+    })
+  })
+
   describe('send wsman message for Environment Detection Settings', () => {
     it('should send wsman message to get Environment Detection Settings', async () => {
       await ciraStateMachineImpl.getEnvironmentDetectionSettings({ input: machineContext })

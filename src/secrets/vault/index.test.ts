@@ -200,6 +200,17 @@ describe('secret metadata', () => {
     expect(postSpy.mock.invocationCallOrder[0]).toBeLessThan(patchSpy.mock.invocationCallOrder[0])
   })
 
+  it('should send exactly the same requests whether or not the metadata carries a tenantId', async () => {
+    await secretManagerService.writeSecretWithObject('devices/x', secretCert, { hostname: 'h' })
+    const withoutTenant = { post: [...postSpy.mock.calls], patch: [...patchSpy.mock.calls] }
+    postSpy.mockClear()
+    patchSpy.mockClear()
+    await secretManagerService.writeSecretWithObject('devices/x', secretCert, { hostname: 'h', tenantId: 't' })
+    expect(withoutTenant.post).toHaveLength(1)
+    expect(withoutTenant.patch).toEqual([metadataArgs('devices/x', 'h')])
+    expect({ post: postSpy.mock.calls, patch: patchSpy.mock.calls }).toEqual(withoutTenant)
+  })
+
   it.each([
     [undefined],
     [{}],

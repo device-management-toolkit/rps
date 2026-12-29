@@ -18,10 +18,12 @@ import {
   type DeactivationEvent
 } from './deactivation.js'
 import { HttpResponseError, coalesceMessage, isDigestRealmValid } from './common.js'
+import { settleConfiguratorImports } from '../test/helper/settleConfiguratorImports.js'
 
 const clientId = randomUUID()
 const tenantId = ''
 Environment.Config = config
+afterAll(settleConfiguratorImports)
 
 const invokeWsmanCallSpy = vi.hoisted(() => vi.fn())
 vi.mock('./common.js', async () => {

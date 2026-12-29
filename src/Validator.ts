@@ -20,6 +20,8 @@ import { ClientDisconnectedError, mpsRequest, requireConnectedClient } from './s
 import { type AMTConfiguration } from './models/index.js'
 import { type Configurator } from './Configurator.js'
 import { type DeviceCredentials } from './interfaces/ISecretManagerService.js'
+import { type ConsoleDeviceState } from './data/console/tables/devices.js'
+import { consoleDevices, isActivatedMode } from './utils/consoleDevice.js'
 export class Validator implements IValidator {
   jsonParser: ClientMsgJsonParser
 
@@ -174,6 +176,9 @@ export class Validator implements IValidator {
     }
     // Check version and build compatibility
     this.verifyAMTVersion(payload, 'deactivation')
+    if (Environment.Config.console_mode === true) {
+      await this.verifyConsoleTenant(payload.uuid, msg.tenantId ?? '', 'deactivated')
+    }
     // Check for forced deactivation request
     if (msg.payload.force) {
       this.logger.debug('bypassing password check')
@@ -206,6 +211,13 @@ export class Validator implements IValidator {
   }
 
   async updateTags(uuid: string, profile: AMTConfiguration, clientId?: string): Promise<void> {
+    if (Environment.Config.console_mode === true) {
+      // Console mode: the tags go in the device row, under the profile's tenant (the MPS PATCH carries none).
+      if (profile.tags != null && profile.tags.length > 0) {
+        await (await consoleDevices()).update(uuid, profile.tenantId ?? '', { tags: profile.tags })
+      }
+      return
+    }
     let tags: any[]
     if (profile.tags != null && profile?.tags.length > 0) {
       tags = profile.tags
@@ -243,6 +255,9 @@ export class Validator implements IValidator {
       if (clientObj.tlsEnforced) {
         this.logger.info(`Device ${payload.uuid} has TLS enforced - enabling TLS tunnel mode`)
       }
+    }
+    if (Environment.Config.console_mode === true) {
+      await this.verifyConsoleTenant(payload.uuid, msg.tenantId ?? '', 'maintained')
     }
     if (msg.payload.force) {
       this.logger.debug('bypassing password check')
@@ -341,10 +356,16 @@ export class Validator implements IValidator {
 
   async verifyCurrentModeForActivation(msg: ClientMsg, profile: AMTConfiguration, clientId: string): Promise<void> {
     const clientObj = devices[clientId]
+    // Console mode: every activation reads and may write the device row by guid (the first credential save, or
+    // the credential read and promotion of an activated device): refuse another tenant's row before that.
+    const consoleRow =
+      Environment.Config.console_mode === true
+        ? await this.verifyConsoleTenant(msg.payload.uuid, msg.tenantId ?? '', 'activated')
+        : undefined
     switch (msg.payload.currentMode) {
       case 0: {
         this.logger.debug(`Device ${msg.payload.uuid} is in pre-provisioning mode`)
-        await this.verifyDeviceNotAlreadyRegistered(msg, profile, clientId)
+        await this.verifyDeviceNotAlreadyRegistered(msg, profile, clientId, consoleRow)
         break
       }
       case 1: {
@@ -381,8 +402,17 @@ export class Validator implements IValidator {
    * when MPS cannot answer. A non-empty response that is not parseable JSON is treated as "registered" (fail closed),
    * matching getDeviceFromMPS in the activation state machine.
    */
-  async verifyDeviceNotAlreadyRegistered(msg: ClientMsg, profile: AMTConfiguration, clientId?: string): Promise<void> {
+  async verifyDeviceNotAlreadyRegistered(
+    msg: ClientMsg,
+    profile: AMTConfiguration,
+    clientId?: string,
+    consoleRow?: ConsoleDeviceState | null
+  ): Promise<void> {
     if (Environment.Config.prevent_orphaned_devices !== true) {
+      return
+    }
+    if (Environment.Config.console_mode === true) {
+      await this.verifyNoActivatedConsoleRow(msg.payload.uuid, profile.tenantId ?? '', consoleRow)
       return
     }
     let isRegistered = false
@@ -411,6 +441,47 @@ export class Validator implements IValidator {
       throw new RPSError(
         `Device ${msg.payload.uuid} already has a record in MPS and cannot be re-provisioned from ` +
           `pre-provisioning mode. Remove the device (rpc-go deactivation or the REST API) before re-adding it.`
+      )
+    }
+  }
+
+  // Console mode: maintenance, deactivation and activation read and may promote the stored credentials by
+  // guid, so they first refuse a row of another tenant, before any credential read or message to the device.
+  // No row proceeds, as the flag-off path does (it makes no record check). A failed lookup fails the request
+  // (no fallback). `request` names what is refused: 'maintained', 'deactivated', ... The row read carries no
+  // credential, so a row whose credentials no longer decrypt does not block a forced request of its own tenant.
+  // Returns the row read, for the orphan check.
+  private async verifyConsoleTenant(
+    uuid: string,
+    tenantId: string,
+    request: string
+  ): Promise<ConsoleDeviceState | null> {
+    const row = await (await consoleDevices()).getByGuid(uuid)
+    if (row != null && row.tenantId !== tenantId) {
+      throw new RPSError(`Device ${uuid} belongs to another tenant and cannot be ${request} by this request`)
+    }
+    return row
+  }
+
+  // Console mode orphan check: a row of this tenant blocks only in an activated mode; an empty mode (failed
+  // first attempt) and a discovered row's 'not activated' do not. Another tenant's row is no record here, as
+  // with MPS, and a lookup failure allows activation, as today. `known` is a row the tenant check just read.
+  private async verifyNoActivatedConsoleRow(
+    uuid: string,
+    tenantId: string,
+    known?: ConsoleDeviceState | null
+  ): Promise<void> {
+    let row: ConsoleDeviceState | null
+    try {
+      row = known !== undefined ? known : await (await consoleDevices()).getByGuid(uuid)
+    } catch (err) {
+      this.logger.debug(`Console lookup for ${uuid} failed (${err?.message ?? err}); allowing activation`)
+      return
+    }
+    if (row != null && row.tenantId === tenantId && isActivatedMode(row.currentMode)) {
+      throw new RPSError(
+        `Device ${uuid} already has a device record in Console and cannot be re-provisioned from ` +
+          `pre-provisioning mode. Remove the device (rpc-go deactivation or Console) before re-adding it.`
       )
     }
   }

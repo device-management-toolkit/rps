@@ -101,7 +101,8 @@ export class WiFiConfiguration {
         if (this.configurator?.secretsManager) {
           // Get WiFi profile pskPassphrase from vault
           const data = (await this.configurator.secretsManager.getSecretAtPath(
-            `Wireless/${input.wifiProfile.profileName}`
+            `Wireless/${input.wifiProfile.profileName}`,
+            input.wifiProfile.tenantId
           )) as WifiCredentials
           if (data != null) {
             input.wifiProfile.pskPassphrase = data.PSK_PASSPHRASE

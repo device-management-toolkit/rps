@@ -220,6 +220,7 @@ export interface ClientObject {
   activatedAt?: Date // write-once: when RPS itself activated the device this session
   existingDeviceInfo?: any // deviceInfo last stored in MPS, read at tenant check (carries activatedAt forward)
   registeredInMPS?: boolean // true once the device is known to MPS (found at tenant check or registered this run)
+  consoleDeviceAddress?: string // console mode: the device's IPv4 address from AMT_EthernetPortSettings
   delayEndTime?: number
   amtPassword: string | null
   mebxPassword?: string | null
