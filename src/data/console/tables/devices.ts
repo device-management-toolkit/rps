@@ -171,17 +171,22 @@ const CREDENTIALS: [keyof DeviceCredentials, string][] = [
   ['TLS_ISSUED_CERTIFICATE', 'tlsissuedcert']
 ]
 const PLAIN_COLUMN = 'tlsissuedcert'
+// RPS activates the built-in admin account of AMT, so an AMT password it stores belongs to this user.
+const AMT_USERNAME = 'admin'
 
 // The six credential columns. With `presentOnly`, a member absent from the object leaves its column out;
-// otherwise it clears the column.
+// otherwise it clears the column. An AMT password comes with its username, because a row Console created for a
+// discovered device has none and Console signs in to AMT with the stored one.
 async function credentialColumns(credentials: DeviceCredentials, presentOnly: boolean): Promise<Columns> {
   const key = await getConsoleKey()
   const columns: Columns = {}
   for (const [member, column] of CREDENTIALS) {
     const value = credentials[member]
     if (presentOnly && value === undefined) continue
-    if (column === 'password') columns[column] = consoleEncrypt(value ?? '', key)
-    else if (value == null || value === '') columns[column] = null
+    if (column === 'password') {
+      columns[column] = consoleEncrypt(value ?? '', key)
+      if (value != null && value !== '') columns.username = AMT_USERNAME
+    } else if (value == null || value === '') columns[column] = null
     else columns[column] = column === PLAIN_COLUMN ? value : consoleEncrypt(value, key)
   }
   return columns
@@ -218,7 +223,7 @@ async function newRow(guid: string, tenantId: string, deviceinfo: string): Promi
     friendlyname: '',
     dnssuffix: '',
     mpsinstance: '',
-    username: 'admin',
+    username: AMT_USERNAME,
     mpsusername: '',
     connectionstatus: false,
     usetls: false,
